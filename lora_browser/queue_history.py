@@ -55,10 +55,9 @@ TASKS = "tasks"
 MEDIA = "media"
 THUMBS = "thumbs"
 WORK = "work"
-#: Tasks kept; the oldest beyond it go, with whatever only they used.
-LIMIT = 500
-#: Entries the list shows at first, and per "Show more".
-PAGE = 30
+#: Tasks kept, newest first; the oldest beyond it go, with whatever only
+#: they used.  A task still in the queue is never dropped for it.
+LIMIT = 50
 #: The key in a task's ``plugin_data`` that marks one queued from the
 #: history, naming the entry it came from.
 MARK = "lora_browser_history"
@@ -234,6 +233,10 @@ class QueueHistory:
                 entry["status"] = LOST
                 entry["ended"] = entry.get("seen") or entry.get("added")
                 changed = True
+        # A history kept under a higher limit comes down to this one.
+        if len(self._entries) > self.limit:
+            self._trim()
+            changed = True
         if changed:
             self._write()
         self._collect()
@@ -900,7 +903,7 @@ def summary(entry: dict) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def render(entries: list[dict], ns: str, shown: int = PAGE, thumbs: dict[str, str] | None = None,
+def render(entries: list[dict], ns: str, thumbs: dict[str, str] | None = None,
            can_load: bool = True, can_queue: bool = True, live: bool = False, scheme: str = "pastel") -> str:
     """The history as WanGP's queue shows its tasks: the same table, columns,
     row colours and icon buttons, styled by WanGP's own queue rules (see
@@ -913,7 +916,7 @@ def render(entries: list[dict], ns: str, shown: int = PAGE, thumbs: dict[str, st
         return (f'<div data-ns="{esc(ns)}" data-live="{int(live)}" class="lbh" '
                 f'style=\'text-align: center; color: grey; padding: 20px;\'>No task has entered the queue yet.</div>')
     rows = []
-    for index, entry in enumerate(entries[:max(1, shown)]):
+    for index, entry in enumerate(entries):
         uid = str(entry.get("uid", ""))
         status = str(entry.get("status") or QUEUED)
         label = STATUS_TEXT.get(status, (status, ""))[0]

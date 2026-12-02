@@ -1066,8 +1066,13 @@ from the form, *Load Queue* or WanGP's assistant, newest first:
 - **Queue again** (the round arrow) adds the task to the end of the queue as
   it was, media and all, without touching the form.
 - **Remove** (the bin) forgets one task; **Clear History** every task no
-  longer queued, after asking. A task still in the queue stays. **Show
-  Older** appears once there are more tasks than the table shows.
+  longer queued, after asking. A task still in the queue stays.
+
+It is collapsed until you open it; a click on its title opens and closes it,
+as with *Queue Management*. It keeps the **newest 50 tasks**: when a new one
+comes in, the oldest goes, with whatever only it used. A task still in the
+queue is never dropped for that. The table scrolls once it is taller than the
+queue's.
 
 The table is styled by WanGP's own rules for its queue, read from WanGP's
 `shared/gradio/ui_styles.css` when the page is built, so it follows WanGP's
@@ -1077,8 +1082,7 @@ the plugin for a WanGP where that file cannot be read.
 Each task is saved the way WanGP saves a queue (its own `_save_queue_to_zip`),
 in `lora_browser_history/` next to WanGP's config. Images, videos and audio
 are kept once by content, so a control video used by fifty tasks takes its
-size once; removing tasks deletes what only they used. The newest 500 tasks
-are kept. Post-processing tasks (upscale, film grain, …) can be queued again
+size once; removing tasks deletes what only they used. Post-processing tasks (upscale, film grain, …) can be queued again
 but not loaded: they have no form to load into.
 
 ## Preferences

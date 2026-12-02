@@ -440,14 +440,43 @@ def test_edit_tasks_cannot_be_loaded_into_the_form(history, gen):
     assert "'load'" not in html and "'requeue'" in html
 
 
-def test_the_list_shows_a_page_at_a_time(folder, gen):
+def test_the_history_keeps_the_newest_50_and_shows_them_all(folder, gen):
+    assert qh.LIMIT == 50
     history = qh.QueueHistory(folder)
-    for number in range(1, qh.PAGE + 5):
+    for number in range(1, 56):
         gen["queue"].append(make_task(number, f"task {number}"))
+        history.observe(gen)
+        gen["queue"].clear()
+        history.observe(gen)
+    entries = history.entries()
+    assert len(entries) == 50
+    assert entries[0]["prompt"] == "task 55" and entries[-1]["prompt"] == "task 6"
+    assert len(os.listdir(os.path.join(folder, qh.TASKS))) == 50
+    assert qh.render(entries, "ns").count("<tr class=") == 50
+
+
+def test_a_bigger_history_from_before_is_cut_to_the_limit(folder, gen):
+    history = qh.QueueHistory(folder, limit=500)
+    for number in range(1, 8):
+        gen["queue"].append(make_task(number, f"task {number}"))
+        history.observe(gen)
+        gen["queue"].clear()
+        history.observe(gen)
+
+    after = qh.QueueHistory(folder, limit=5)
+    assert [entry["prompt"] for entry in after.entries()] == [f"task {n}" for n in range(7, 2, -1)]
+    assert len(on_disk(folder)) == 5
+    assert len(os.listdir(os.path.join(folder, qh.TASKS))) == 5
+
+
+def test_tasks_still_queued_are_never_dropped_for_the_limit(folder, gen):
+    history = qh.QueueHistory(folder, limit=3)
+    gen["queue"] += [make_task(number, f"task {number}") for number in range(1, 6)]
     history.observe(gen)
-    html = qh.render(history.entries(), "ns")
-    assert html.count("<tr class=") == qh.PAGE
-    assert qh.render(history.entries(), "ns", shown=qh.PAGE * 2).count("<tr class=") == qh.PAGE + 4
+    assert len(history.entries()) == 5                   # all five still queued
+    gen["queue"].clear()
+    history.observe(gen)
+    assert len(history.entries()) == 3
 
 
 def test_an_empty_history_says_what_it_will_hold():
@@ -555,8 +584,8 @@ def test_queue_again_goes_through_wangps_inline_queue(plugin):
     uid = queued_once(plugin, gen, make_task(1))
     gen["queue"].append(make_task(6, "already waiting"))
 
-    (note, warn, live), shown, form, model, trigger = plugin._history_act(
-        request("requeue", uid), state, qh.PAGE, None, True)
+    (note, warn, live), form, model, trigger = plugin._history_act(
+        request("requeue", uid), state, None, True)
     assert live and not warn and "queue again" in note and "a fox in the snow" in note
     assert isinstance(trigger, str) and trigger
     waiting = gen["inline_queue"]
@@ -565,7 +594,7 @@ def test_queue_again_goes_through_wangps_inline_queue(plugin):
     assert waiting[0]["params"]["prompt"] == "a fox in the snow"
 
     # A second click before WanGP has read the first adds to it.
-    plugin._history_act(request("requeue", uid), state, qh.PAGE, None, True)
+    plugin._history_act(request("requeue", uid), state, None, True)
     assert len(gen["inline_queue"]) == 2
 
 
@@ -591,30 +620,28 @@ def test_load_hands_wangp_a_settings_zip_and_removes_it(plugin):
             seen["prompt"] = json.loads(archive.read("queue.json"))[0]["params"]["prompt"]
         return "1234.5", "ltx2_22B_distilled|1234.5", None
 
-    (note, warn, live), shown, form, model, trigger = plugin._history_act(
-        request("load", uid), state, qh.PAGE, load_settings_from_file, True)
+    (note, warn, live), form, model, trigger = plugin._history_act(
+        request("load", uid), state, load_settings_from_file, True)
     assert seen["prompt"] == "a fox in the snow"
     assert not os.path.exists(seen["path"])
     assert (form, model) == ("1234.5", "ltx2_22B_distilled|1234.5")
     assert note == ""                                    # WanGP says what it loaded
 
 
-def test_forget_more_and_clear(plugin):
+def test_forget_and_clear(plugin):
     gen = {"queue": [], "file_list": []}
     state = {"gen": gen}
     first = queued_once(plugin, gen, make_task(1, "one"))
     queued_once(plugin, gen, make_task(2, "two"))
 
-    _, shown, *_ = plugin._history_act(request("more"), state, qh.PAGE, None, True)
-    assert shown == qh.PAGE * 2
-    plugin._history_act(request("forget", first), state, qh.PAGE, None, True)
+    plugin._history_act(request("forget", first), state, None, True)
     assert [entry["prompt"] for entry in plugin._history.entries()] == ["two"]
-    (note, _, _), *_ = plugin._history_act(request("clear"), state, qh.PAGE, None, True)
+    (note, _, _), *_ = plugin._history_act(request("clear"), state, None, True)
     assert plugin._history.entries() == [] and "1 task" in note
 
 
 def test_a_missing_task_says_so(plugin):
-    (note, warn, live), *_ = plugin._history_act(request("requeue", "nope"), {"gen": {"queue": []}}, qh.PAGE, None, True)
+    (note, warn, live), *_ = plugin._history_act(request("requeue", "nope"), {"gen": {"queue": []}}, None, True)
     assert "no longer in the history" in note and warn and not live
 
 
