@@ -119,6 +119,9 @@ thumbnail browser and a real-time strength editor.
 - **Everything WanGP already does keeps working.** Presets, `.lset` files,
   accelerator profiles, settings recovered from generated images and videos,
   queue edits and model switches all flow into the panel automatically.
+- **Queue History** under WanGP's queue: every task that entered the queue,
+  finished or not — even through a crash — with **Load** (its settings into
+  the form) and **Queue again**. See [Queue History](#queue-history).
 
 ## Installation
 
@@ -887,6 +890,24 @@ from its originals. That works even where the settings lost the lines saying
 what a baked file holds: its recipe gives the group back. The Built files list
 shows the recipes kept for deleted files.
 
+**LoRAs that moved are found again.** A built file remembers its originals
+by path, but reorganising the LoRA folder does not break it: an original that
+is no longer where it was is looked for by file name anywhere in the LoRA
+folder, and a file of that name is used when it is the only one, or the only
+one of the size it had when it was built (or, among several, the one in a
+folder of the same name). A built file whose original moved is not rebuilt —
+it was built from the same file — and one whose original was deleted keeps
+working until you delete it. When an original cannot be found at all, the
+status bar names it: *Cannot build N files: … is not in WanGP's LoRA folder*.
+Put it back anywhere in the folder and press Refresh.
+
+Moving the whole LoRA folder — another drive, another `--lora-dir` — gives it
+a new store under `derived/`. Built files from the old one are taken over
+rather than rebuilt, a hard link where the drive allows it and a copy
+otherwise, as long as their originals are the same files (same size and time);
+their recipes come along too. Paths on two drives, `\\?\` long paths and
+links to other drives never stop a build: none of them is an error any more.
+
 ### Phases
 
 Phase behaviour is resolved from live WanGP data (`guidance_phases`,
@@ -1020,6 +1041,38 @@ disk) or set one through *Manage profiles* (`⋯`) → *Set Civitai API key*, wh
 stores it in the plugin's settings file **in plain text**. The environment
 variable always wins.
 
+## Queue History
+
+WanGP's queue forgets a task once it has run, and a crash forgets the whole
+queue. **Queue History**, a second drop-down under *Queue Management*, keeps
+every task that entered the queue — from the form, *Load Queue* or WanGP's
+assistant — newest first:
+
+- **Written down before it runs.** The plugin looks at the queue every second
+  and saves a new task straight away, so a crash, closing WanGP or a lost
+  queue cannot take it with it. Tasks that were in the queue when WanGP
+  stopped show as **Lost**; if WanGP restores its queue (*Save and Quit*),
+  they pick up where they were.
+- **What became of it.** *In queue*, *Running*, *Done* (with the files it
+  made), *Stopped* (it ran and made nothing: aborted or failed), *Removed*
+  (taken out before it ran), *Failed* (WanGP reported an error) or *Lost*.
+  An edit made in the queue is kept: the history holds the task as it ran.
+- **Load** puts the task's settings in the form, exactly as dropping a video
+  or a settings file on WanGP does — switching model if it was another one —
+  its images, videos and audio included.
+- **Queue again** adds the task to the end of the queue as it was, media and
+  all, without touching the form.
+- **Search** filters by prompt, model and status; **×** forgets one task,
+  **Clear** every task no longer queued. A task still in the queue cannot be
+  forgotten.
+
+Each task is saved the way WanGP saves a queue (its own `_save_queue_to_zip`),
+in `lora_browser_history/` next to WanGP's config. Images, videos and audio
+are kept once by content, so a control video used by fifty tasks takes its
+size once; forgetting tasks deletes what only they used. The newest 500 tasks
+are kept. Post-processing tasks (upscale, film grain, …) can be queued again
+but not loaded: they have no form to load into.
+
 ## Preferences
 
 Favourites, tags, zoom, the list or cards view, stack profiles and any Civitai
@@ -1075,6 +1128,8 @@ lora_browser/
   compare.py               two recipes side by side, and edits written back
   shrink.py                a stack baked down: what goes into which file, and
                            the shrunk groups that replace them
+  queue_history.py         every task that entered the queue: watch, save,
+                           settle, Load and Queue again
 assets/                    panel CSS and JavaScript
 ```
 
@@ -1116,7 +1171,8 @@ Built against **WanGP 12.642** — the plugin API, `refresh_lora_list`,
 multiplier grammar in `shared/utils/loras_mutipliers.py` were all verified
 against that source. MiniMax H3's staged phases and *Phase 2 Steps*
 (`num_inference_steps2`), and WanGP dropping `#` lines everywhere it reads the
-multiplier text, were verified against WanGP 18.83. Every WanGP global is read through a guarded lookup, so a
+multiplier text, were verified against WanGP 18.83; Queue History's use of the
+queue, `load_settings_from_file` and the inline queue against WanGP 20.40. Every WanGP global is read through a guarded lookup, so a
 build that renames or drops one degrades gracefully rather than breaking the
 tab.
 

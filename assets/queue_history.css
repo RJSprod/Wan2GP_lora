@@ -1,0 +1,169 @@
+/* Queue history: one row per task that entered WanGP's queue.
+   Colours come from the Gradio theme, so it follows WanGP's light and dark.
+   Sizes are set here, not left to Gradio's prose styles, which shrink
+   buttons and enlarge inputs inside a gr.HTML. */
+
+.lbh {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--body-text-color);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.lbh-bar {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.lbh .lbh-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border-color-primary);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--input-background-fill);
+  color: var(--input-text-color, var(--body-text-color));
+  font: inherit;
+  font-size: 14px;
+}
+
+.lbh .lbh-btn {
+  flex: 0 0 auto;
+  min-height: 30px;
+  margin: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--border-color-primary);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--button-secondary-background-fill, var(--background-fill-secondary));
+  color: var(--body-text-color);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.lbh-bar .lbh-btn { min-height: 34px; min-width: 34px; }
+/* Gradio's prose styles give all but the last child a bottom margin. */
+.lbh-bar > *, .lbh-actions > * { margin: 0 !important; }
+.lbh-actions > .lbh-x { margin-left: auto !important; }
+.lbh .lbh-btn:hover { border-color: var(--color-accent); }
+.lbh .lbh-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+.lbh .lbh-primary {
+  border-color: var(--color-accent);
+  font-weight: 600;
+}
+
+.lbh .lbh-x {
+  margin-left: auto;
+  min-width: 30px;
+  padding: 4px 8px;
+  color: var(--body-text-color-subdued);
+}
+
+.lbh .lbh-more { align-self: center; }
+
+.lbh-note {
+  padding: 6px 10px;
+  border-left: 3px solid var(--color-accent);
+  background: var(--background-fill-secondary);
+}
+
+.lbh-empty {
+  padding: 16px 8px;
+  text-align: center;
+  color: var(--body-text-color-subdued);
+}
+
+.lbh-row {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color-primary);
+  border-radius: var(--radius-md, 6px);
+  background: var(--background-fill-primary);
+}
+
+.lbh-row[hidden] { display: none; }
+
+.lbh .lbh-thumb {
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+  margin: 0;
+  object-fit: cover;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--background-fill-secondary);
+}
+
+.lbh-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lbh-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.lbh-status {
+  padding: 0 7px;
+  border: 1px solid var(--border-color-primary);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lbh-running .lbh-status,
+.lbh-queued .lbh-status { border-color: var(--color-accent); color: var(--color-accent); }
+.lbh-failed .lbh-status,
+.lbh-lost .lbh-status,
+.lbh-stopped .lbh-status { border-style: dashed; }
+
+.lbh-when {
+  margin-left: auto;
+  color: var(--body-text-color-subdued);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.lbh-prompt {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lbh-meta,
+.lbh-out,
+.lbh-error {
+  color: var(--body-text-color-subdued);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.lbh-error { color: var(--body-text-color); }
+
+.lbh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+@media (pointer: coarse) {
+  .lbh .lbh-btn { min-height: 44px; }
+  .lbh .lbh-x { min-width: 44px; }
+}

@@ -431,10 +431,62 @@ WHY IT TOOK FOUR ROUNDS
     them; with both halves selected they must be applied exactly once. A
     group's sound-side bake ends .sound.safetensors so its side is in its id.
 
+    Windows paths. os.path.commonpath raises "Paths don't have the same
+    drive" for C:\ against D:\, and also for C:\x against \\?\C:\x, which
+    os.path.realpath returns for long paths and some links. Any containment
+    check must catch ValueError and compare with the \\?\ prefix stripped
+    (utils.is_within). Before this, a LoRA folder holding a link to another
+    drive failed every build with that message.
+
+    Originals move. A built file's manifest records each original's id
+    (relative path), size and time. stack_files.StackFiles.locate() finds an
+    original that moved by file name anywhere in the inventory, and only when
+    the answer is unique (or unique by recorded size, then by parent folder
+    name). A moved LoRA folder gets a new store (the store's name hashes the
+    folder's real path); derived.Store.elsewhere() finds the same built file
+    in a sibling store, and it is adopted (hard link, else copy) when its
+    originals' sizes and times still match.
+
 3.10 Noise you can ignore
     "Too many arguments provided for the endpoint." is a stock Gradio 5.29
     client-side warning emitted for ANY event that passes `inputs`. Reproducible
     in a four-line Gradio app with no plugin loaded. Not your bug.
+
+3.11 Queue History (verified against WanGP 20.40 source)
+    The queue is gen["queue"], gen = get_gen_info(state) = state["gen"], one
+    per browser session. A task is {"id", "params", "plugin_data", "prompt",
+    "start_image_data_base64", ...}; a queue edit replaces task["params"]
+    (same task dict). The running task is queue[0] and is
+    gen["api_active_queue_task"] while it runs; it leaves the queue when it
+    finishes, and its files are appended to gen lists named *file_list.
+    record_queue_error() writes gen["queue_errors"][client_id] = (error,
+    abort, ...) but only for tasks with a client_id (API tasks); a UI task's
+    failure just empties the queue.
+
+    Nothing notifies a plugin when a task enters the queue, so a daemon thread
+    looks at every known session's gen once a second (a snapshot taken under
+    wgp.lock, with a timeout). Sessions are registered on page load. Saving a
+    task (zip + media hashing) happens outside the history's own lock.
+
+    Load = load_settings_from_file(state, "<file>.zip") -> (refresh_form_trigger
+    value, model_choice_target value, None): the same call WanGP's settings
+    drop zone makes. Wire those two components as outputs.
+
+    Queue again = gen["inline_queue"] = [{"id", "params", "plugin_data"}],
+    then a NEW value in load_queue_trigger. Its .change runs load_queue_action
+    -> init_process_queue_if_any -> process_tasks, as for WanGP's assistant.
+    Attachments given as absolute paths are used where they are. Task ids
+    must be non-zero (remove_task ignores a falsy id); WanGP renumbers tasks
+    merged into a non-empty queue and moves its task_id counter past them.
+
+    queue_accordion, queue_html and the triggers exist in BOTH generate_media_tab
+    builds; only tab_id == "generate" runs the queue (the edit tab's action
+    column is hidden). Request "tab_id" as a component to tell them apart.
+
+    gr.HTML wraps content in Gradio's prose styles, which give every child
+    but the last a bottom margin and shrink buttons: set sizes and margins
+    explicitly. A separate gr.HTML holding only <style> still takes a gap in
+    the column; send the style with the list instead.
 
 
 --------------------------------------------------------------------------------
@@ -533,8 +585,11 @@ ALWAYS RUN THE NEGATIVE TEST
     compare.py               two recipes side by side: settings -> entries per
                              LoRA and strength, edits -> native text
     shrink.py                shrink planning and the shrunk groups it writes
+    queue_history.py         Queue History: observe the queue, keep tasks and
+                             their media (by content), render the list
   assets/lora_browser.css    panel styling, from Gradio theme tokens
   assets/lora_browser.js     panel frontend (mount, render, bridges, diagnose)
+  assets/queue_history.*     the history list's styling and buttons
   tests/                     no WanGP, GPU or network required
 
   Run:  pip install pytest Pillow  &&  python -m pytest
