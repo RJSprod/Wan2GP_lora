@@ -90,15 +90,52 @@ def unique(items: Iterable[str]) -> list[str]:
     return result
 
 
-def is_within(root: str, candidate: str) -> bool:
-    """True when ``candidate`` resolves inside ``root``.
+#: Windows' extended-length prefixes, and what each stands for without one.
+#: ``os.path.realpath`` hands back ``\\?\C:\...`` for some paths -- a long
+#: one, or one through a link it could not fully resolve -- and plain
+#: ``C:\...`` for others, and ``commonpath`` reads the two as different drives.
+_LONG_PREFIXES = (("\\\\?\\UNC\\", "\\\\"), ("//?/UNC/", "//"), ("\\\\?\\", ""), ("//?/", ""))
 
-    Used to keep preview lookups from escaping the model's LoRA directory via
-    symlinks or ``..`` segments smuggled in through a LoRA value.
+
+def plain_path(path: str) -> str:
+    """``path`` without Windows' extended-length prefix."""
+    text = str(path)
+    for prefix, replacement in _LONG_PREFIXES:
+        if text.startswith(prefix):
+            return replacement + text[len(prefix):]
+    return text
+
+
+def _contains(root: str, candidate: str) -> bool:
+    """Whether ``candidate`` is ``root`` or under it, comparing the paths as
+    written.  Never raises: paths on two drives -- or one relative, one not --
+    simply do not contain each other."""
+    try:
+        root = os.path.normcase(plain_path(root))
+        candidate = os.path.normcase(plain_path(candidate))
+        return os.path.commonpath([root, candidate]) == os.path.commonpath([root])
+    except ValueError:
+        return False
+
+
+def is_within(root: str, candidate: str) -> bool:
+    """True when ``candidate`` lies inside ``root``.
+
+    Used to keep a LoRA value -- from a preset, a settings file, the queue --
+    from reaching files outside the model's LoRA directory with ``..``
+    segments or an absolute path.  ``candidate`` is inside when it is so as
+    written, once ``..`` is resolved, or once links are resolved on both
+    sides.  A link the user made inside the LoRA folder -- a library kept on
+    another drive -- is the user's own folder, as it is to WanGP, which
+    follows links when it lists LoRAs.
+
+    Never raises.  On Windows, two paths on different drives make
+    ``os.path.commonpath`` raise "Paths don't have the same drive"; that only
+    means one is not inside the other.
     """
     try:
-        root_real = os.path.realpath(root)
-        candidate_real = os.path.realpath(candidate)
-    except OSError:
+        if _contains(os.path.abspath(root), os.path.abspath(candidate)):
+            return True
+        return _contains(os.path.realpath(root), os.path.realpath(candidate))
+    except (OSError, ValueError):
         return False
-    return os.path.commonpath([root_real, candidate_real]) == root_real

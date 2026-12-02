@@ -1086,6 +1086,10 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         status = self._builder.status()
         waiting = files.waiting(stack)
         failed = {key: message for key, message in status["failed"].items() if key in waiting}
+        try:
+            lost = files.lost(stack)
+        except OSError:
+            lost = {}
         return {
             "running": status["running"],
             "current": status["current"],
@@ -1093,6 +1097,9 @@ class LoraBrowserPlugin(WAN2GPPlugin):
             "finished": status["finished"],
             "waiting": len(waiting),
             "failed": failed,
+            # Built file -> the LoRAs it is made from that are nowhere in
+            # WanGP's LoRA folder, so it cannot be built.
+            "lost": lost,
             # Every failure, not only this stack's: the poll compares against it.
             "failures": len(status["failed"]),
             "generation": status["generation"],

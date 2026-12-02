@@ -180,7 +180,7 @@ def split_job(store: Store, derived_id: str, source_id: str, source_path: str, m
         ]
         if not any(lf.ltx2_side(lf.split_key(name)[0]) != lf.SHARED for name in keep):
             raise ValueError(f"{label}: nothing to keep in {mode} only")
-        stamp = store.source_stamp(source_id)
+        stamp = store.source_stamp(source_id, source_path)
         target = store.write_path(derived_id)
         if len(keep) == len(lora.tensors) and _link(source_path, target):
             # The mode keeps everything -- visual only on a LoRA that only
@@ -203,6 +203,49 @@ def split_job(store: Store, derived_id: str, source_id: str, source_path: str, m
         })
 
     return Job(key=derived_id, label=f"{label}, {mode} only", work=work, store=store)
+
+
+def adopt_job(store: Store, derived_id: str, found: str, entry: dict, label: str) -> Job:
+    """A file built for another LoRA folder -- this one, before it moved --
+    brought over instead of built again: hard-linked where the two stores
+    share a drive, copied where they do not.  Its manifest entry comes with
+    it, so it is checked against its originals like any file built here."""
+
+    def work(report) -> None:
+        target = store.write_path(derived_id)
+        if not _link(found, target):
+            _copy(found, target, report)
+        store.record(derived_id, dict(entry, bytes=os.path.getsize(target)))
+        report(1.0)
+
+    return Job(key=derived_id, label=f"{label}, from an earlier LoRA folder", work=work, store=store)
+
+
+def _copy(source: str, target: str, report) -> None:
+    """Copy ``source`` to ``target`` through a ``.part`` file, so WanGP never
+    finds half of it."""
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    part = target + ".part"
+    total = os.path.getsize(source) or 1
+    done = 0
+    try:
+        with open(source, "rb") as reader, open(part, "wb") as writer:
+            while True:
+                piece = reader.read(lf.CHUNK)
+                if not piece:
+                    break
+                writer.write(piece)
+                done += len(piece)
+                report(done / total)
+            writer.flush()
+            os.fsync(writer.fileno())
+        os.replace(part, target)
+    except BaseException:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
 
 
 def _link(source: str, target: str) -> bool:
@@ -237,7 +280,7 @@ def bake_job(store: Store, derived_id: str, members: list[tuple], size,
     def work(report) -> None:
         bake_members = [bk.Member(path, mode, name, float(weight)) for _, path, mode, name, weight in members]
         plan = bk.plan(bake_members, sided=sided)
-        stamps = [store.source_stamp(lora_id) for lora_id, _, _, _, _ in members]
+        stamps = [store.source_stamp(lora_id, path) for lora_id, path, _, _, _ in members]
         meta = {"lora_browser_members": ", ".join(name for _, _, _, name, _ in members)}
         ranks, start = None, 0.0
         if quality:

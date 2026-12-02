@@ -443,8 +443,16 @@ class Store:
             return data if isinstance(data, dict) else {}
 
     def recipe(self, derived_id: str) -> dict | None:
+        """The recipe kept for ``derived_id`` -- here, or, for a LoRA folder
+        that moved, in the store it had before."""
         value = self.recipes().get(normalize_id(derived_id))
-        return value if isinstance(value, dict) else None
+        if isinstance(value, dict):
+            return value
+        for root in self._sibling_roots():
+            value = self._read_json(os.path.join(root, RECIPES)).get(normalize_id(derived_id))
+            if isinstance(value, dict):
+                return value
+        return None
 
     def remember(self, derived_id: str, recipe: dict) -> None:
         """Keep what ``derived_id`` is made of -- for as long as the store is
@@ -460,20 +468,24 @@ class Store:
         value = self.manifest().get(normalize_id(derived_id))
         return value if isinstance(value, dict) else None
 
-    def source_stamp(self, lora_id: str) -> dict:
-        """What the manifest remembers about an original: size and mtime."""
-        path = os.path.join(self.lora_dir, normalize_id(lora_id))
+    def source_stamp(self, lora_id: str, path: str | None = None) -> dict:
+        """What the manifest remembers about an original: size and mtime --
+        of ``path`` when given, the file it was found at after moving."""
+        path = path or os.path.join(self.lora_dir, normalize_id(lora_id))
         try:
             stat = os.stat(path)
         except OSError:
             return {"id": normalize_id(lora_id)}
         return {"id": normalize_id(lora_id), "size": stat.st_size, "mtime": stat.st_mtime}
 
-    def stale(self, derived_id: str) -> bool:
+    def stale(self, derived_id: str, locate=None) -> bool:
         """A built file whose originals have changed since it was built.
 
         Only a file the manifest knows can be called stale; one it does not
-        (a store copied in from elsewhere) is trusted as it is.
+        (a store copied in from elsewhere) is trusted as it is.  ``locate``
+        maps an original's id to where it is now, for originals that moved.
+        An original found nowhere has not changed: the built file stands on
+        its own, and WanGP loads it as it is.
         """
         entry = self.entry(derived_id)
         if not entry:
@@ -481,13 +493,67 @@ class Store:
         for source in entry.get("sources", []) or []:
             if not isinstance(source, dict) or "size" not in source:
                 continue
-            now = self.source_stamp(source.get("id", ""))
+            lora_id = source.get("id", "")
+            now = self.source_stamp(lora_id, locate(lora_id) if locate else None)
+            if "size" not in now:
+                continue
             if now.get("size") != source.get("size") or abs(float(now.get("mtime", 0)) - float(source.get("mtime", 0))) > 1e-3:
                 return True
         return False
 
-    def ready(self, derived_id: str) -> bool:
-        return self.exists(derived_id) and not self.stale(derived_id)
+    def ready(self, derived_id: str, locate=None) -> bool:
+        return self.exists(derived_id) and not self.stale(derived_id, locate)
+
+    # ---------------------------------------------- earlier LoRA folders
+
+    def _sibling_roots(self) -> list[str]:
+        """The stores of other LoRA folders -- the same folder before it
+        moved among them -- newest first."""
+        parent = os.path.dirname(self.root)
+        try:
+            names = os.listdir(parent)
+        except OSError:
+            return []
+        own = os.path.normcase(os.path.basename(self.root))
+        roots = [os.path.join(parent, name) for name in names if os.path.normcase(name) != own]
+        roots = [root for root in roots if os.path.isdir(root)]
+
+        def newest(root: str) -> float:
+            try:
+                return os.path.getmtime(os.path.join(root, MANIFEST))
+            except OSError:
+                return 0.0
+
+        return sorted(roots, key=newest, reverse=True)
+
+    @staticmethod
+    def _read_json(path: str) -> dict:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def elsewhere(self, derived_id: str) -> list[tuple[str, dict]]:
+        """``derived_id`` built for another LoRA folder: ``(path, manifest
+        entry)`` for each store that has the file and says what it was built
+        from.  A LoRA folder that moved -- to another drive, or under another
+        name -- gets a store of its own, and its files are still in the old one.
+        """
+        value = normalize_id(derived_id)
+        if not is_derived(value):
+            return []
+        relative = value[len(LINK_NAME) + 1:]
+        found = []
+        for root in self._sibling_roots():
+            path = os.path.normpath(os.path.join(root, relative))
+            if not is_within(root, path) or not os.path.isfile(path):
+                continue
+            entry = self._read_json(os.path.join(root, MANIFEST)).get(value)
+            if isinstance(entry, dict) and entry.get("sources"):
+                found.append((path, entry))
+        return found
 
     # ------------------------------------------------------------ listing
 
