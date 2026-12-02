@@ -373,7 +373,8 @@ def test_a_task_that_cannot_be_saved_is_still_listed(folder, gen):
     with pytest.raises(LookupError):
         history.queue_again(entry["uid"], 1)
     html = qh.render(history.entries(), "ns")
-    assert "Queue again" not in html
+    assert "'requeue'" not in html and "'load'" not in html
+    assert "could not be saved" in html
 
 
 def test_wangps_own_zip_is_taken_apart_the_same_way(folder, gen, video):
@@ -445,15 +446,62 @@ def test_the_list_shows_a_page_at_a_time(folder, gen):
         gen["queue"].append(make_task(number, f"task {number}"))
     history.observe(gen)
     html = qh.render(history.entries(), "ns")
-    assert html.count('class="lbh-row') == qh.PAGE
-    assert "Show 4 more of 4" in html
-    assert qh.render(history.entries(), "ns", shown=qh.PAGE * 2).count('class="lbh-row') == qh.PAGE + 4
+    assert html.count("<tr class=") == qh.PAGE
+    assert qh.render(history.entries(), "ns", shown=qh.PAGE * 2).count("<tr class=") == qh.PAGE + 4
 
 
 def test_an_empty_history_says_what_it_will_hold():
     html = qh.render([], "ns")
-    assert "Nothing has been queued yet" in html
+    assert "No task has entered the queue yet" in html
     assert 'data-live="0"' in html
+
+
+def test_the_list_is_drawn_as_wangps_queue(history, gen):
+    """The same table WanGP's queue draws: its columns, row colours and
+    icon buttons, so WanGP's own queue rules style it."""
+    gen["queue"].append(make_task(4))
+    history.observe(gen)
+    gen["queue"].clear()
+    history.observe(gen)
+    html = qh.render(history.entries(), "ns")
+    assert "<th" in html and ">Prompt</th>" in html and ">Length</th>" in html and ">Steps</th>" in html
+    assert 'class="pastel-row' in html and f"--item-hue: {qh.row_hue(4)};" in html
+    assert 'class="prompt-cell"' in html and 'class="action-button"' in html
+    assert qh.EDIT_ICON in html and qh.REMOVE_ICON in html
+    grey = qh.render(history.entries(), "ns", scheme="grey")
+    assert "alternating-grey-row even-row" in grey and "pastel-row" not in grey
+
+
+def test_the_queue_rules_come_from_wangps_stylesheet():
+    stylesheet = """
+    :root { --wangp-ui-scale: 0.9; }
+    /* the queue */
+    #queue_html_container table { width: 100%; }
+    #queue_html_container .pastel-row td,
+    #queue_html_container .pastel-row td * { color: #111827; }
+    .unrelated { color: red; }
+    @media (prefers-color-scheme: dark) {
+        #queue_html_container tr:hover td { background: black; }
+        .other { color: blue; }
+    }
+    @media print { .nothing-of-the-queue { display: none; } }
+    """
+    css = qh.queue_css(stylesheet, "#lbh_list_1")
+    assert "#lbh_list_1 table { width: 100%; }" in css
+    assert "#lbh_list_1 .pastel-row td,\n    #lbh_list_1 .pastel-row td *" in css
+    assert "@media (prefers-color-scheme: dark)" in css and "#lbh_list_1 tr:hover td" in css
+    assert "queue_html_container" not in css
+    assert "unrelated" not in css and ".other" not in css and "print" not in css and ":root" not in css
+
+
+def test_the_shipped_copy_matches_what_is_read():
+    """The copy used when WanGP's stylesheet cannot be read is the same
+    extraction, so the history looks the same either way."""
+    with open(os.path.join(os.path.dirname(qh.__file__), "..", "assets", "queue_history.css"), encoding="utf-8") as handle:
+        asset = handle.read()
+    extras, mark, fallback = asset.partition(qh.CSS_FALLBACK_MARK)
+    assert mark and "#__LIST__ table" in fallback and "#__LIST__ .pastel-row" in fallback
+    assert qh.queue_css(fallback, "#x") == ""             # nothing of WanGP's selector left in it
 
 
 # ------------------------------------------------------------ the plugin
@@ -507,8 +555,9 @@ def test_queue_again_goes_through_wangps_inline_queue(plugin):
     uid = queued_once(plugin, gen, make_task(1))
     gen["queue"].append(make_task(6, "already waiting"))
 
-    (note, live), shown, form, model, trigger = plugin._history_act(request("requeue", uid), state, qh.PAGE, None, True)
-    assert live and "queue" in note
+    (note, warn, live), shown, form, model, trigger = plugin._history_act(
+        request("requeue", uid), state, qh.PAGE, None, True)
+    assert live and not warn and "queue again" in note and "a fox in the snow" in note
     assert isinstance(trigger, str) and trigger
     waiting = gen["inline_queue"]
     assert len(waiting) == 1
@@ -542,12 +591,12 @@ def test_load_hands_wangp_a_settings_zip_and_removes_it(plugin):
             seen["prompt"] = json.loads(archive.read("queue.json"))[0]["params"]["prompt"]
         return "1234.5", "ltx2_22B_distilled|1234.5", None
 
-    (note, live), shown, form, model, trigger = plugin._history_act(
+    (note, warn, live), shown, form, model, trigger = plugin._history_act(
         request("load", uid), state, qh.PAGE, load_settings_from_file, True)
     assert seen["prompt"] == "a fox in the snow"
     assert not os.path.exists(seen["path"])
     assert (form, model) == ("1234.5", "ltx2_22B_distilled|1234.5")
-    assert "form" in note
+    assert note == ""                                    # WanGP says what it loaded
 
 
 def test_forget_more_and_clear(plugin):
@@ -560,13 +609,32 @@ def test_forget_more_and_clear(plugin):
     assert shown == qh.PAGE * 2
     plugin._history_act(request("forget", first), state, qh.PAGE, None, True)
     assert [entry["prompt"] for entry in plugin._history.entries()] == ["two"]
-    (note, _), *_ = plugin._history_act(request("clear"), state, qh.PAGE, None, True)
+    (note, _, _), *_ = plugin._history_act(request("clear"), state, qh.PAGE, None, True)
     assert plugin._history.entries() == [] and "1 task" in note
 
 
 def test_a_missing_task_says_so(plugin):
-    (note, live), *_ = plugin._history_act(request("requeue", "nope"), {"gen": {"queue": []}}, qh.PAGE, None, True)
-    assert "no longer in the history" in note and not live
+    (note, warn, live), *_ = plugin._history_act(request("requeue", "nope"), {"gen": {"queue": []}}, qh.PAGE, None, True)
+    assert "no longer in the history" in note and warn and not live
+
+
+def test_the_history_css_is_wangps_queue_css(plugin, tmp_path):
+    wangp = tmp_path / "wangp"
+    (wangp / "shared" / "gradio").mkdir(parents=True)
+    (wangp / "shared" / "gradio" / "ui_styles.css").write_text(
+        "#queue_html_container th { color: #a0aec0; }\n.x { color: red; }\n", encoding="utf-8")
+    namespace = {"__file__": str(wangp / "wgp.py")}
+    exec("def get_gen_info(state):\n    return state['gen']\n", namespace)
+    plugin.get_gen_info = namespace["get_gen_info"]
+    css = plugin._history_css("lbh_list_7")
+    assert "#lbh_list_7 th { color: #a0aec0; }" in css
+    assert ".x" not in css and "#__LIST__" not in css
+    assert "#lbh_list_7 .lbh-when" in css                # what the history adds
+
+    # Without WanGP's stylesheet, the copy shipped with the plugin.
+    namespace["__file__"] = str(tmp_path / "elsewhere" / "wgp.py")
+    css = plugin._history_css("lbh_list_7")
+    assert "#lbh_list_7 .pastel-row" in css and "#lbh_list_7 table" in css
 
 
 def test_the_watcher_follows_a_session(plugin):

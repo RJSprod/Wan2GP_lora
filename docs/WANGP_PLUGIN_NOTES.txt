@@ -483,10 +483,19 @@ WHY IT TOOK FOUR ROUNDS
     builds; only tab_id == "generate" runs the queue (the edit tab's action
     column is hidden). Request "tab_id" as a component to tell them apart.
 
-    gr.HTML wraps content in Gradio's prose styles, which give every child
-    but the last a bottom margin and shrink buttons: set sizes and margins
-    explicitly. A separate gr.HTML holding only <style> still takes a gap in
-    the column; send the style with the list instead.
+    Looking like WanGP. ui_studio.Blocks rewrites the page config so every
+    gr.Accordion, gr.Button and field gets WanGP's studio classes -- plugin
+    components included, since it runs on the final layout. So use plain
+    Gradio components and add no styling of your own to them. The queue's
+    table is styled only by "#queue_html_container ..." rules in
+    shared/gradio/ui_styles.css; the history renders the same markup
+    (generate_queue_html's table, classes pastel-row / alternating-grey-row,
+    prompt-cell, hover-image, action-button with icons/edit.svg and
+    icons/remove.svg) and re-aims those rules at its own element id
+    (queue_history.queue_css). Row hue = (task id * 137.508 + 22241) % 360,
+    as the queue's. Messages go through gr.Info / gr.Warning, as WanGP's do.
+    A separate gr.HTML holding only <style> takes a gap in the column; send
+    the style with the table instead.
 
 
 --------------------------------------------------------------------------------

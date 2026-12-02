@@ -1,7 +1,8 @@
-/* Queue history: the buttons in the list, and a refresh while tasks are live.
-   The list is a gr.HTML the server re-renders; each button calls
-   wgpQueueHistory(ns, action, value), which writes the action into a hidden
-   textbox and clicks a hidden button, as WanGP's own queue does. */
+/* Queue History: the buttons in the list, and a refresh while tasks are
+   live.  The list is a gr.HTML the server re-renders; each button
+   calls wgpQueueHistory(ns, action, value), which writes the action into a
+   hidden textbox and clicks a hidden button -- as WanGP's own queue does
+   with updateAndTrigger(). */
 (function () {
   var NS = "__NS__";
   var LIST = "__LIST_ID__";
@@ -36,8 +37,6 @@
     return false;
   }
 
-  var filterText = "";
-  var searchFocused = false;
   var busy = false;
 
   function root() {
@@ -54,72 +53,19 @@
     }
   }
 
-  function applyFilter() {
-    var list = root();
-    if (!list) { return; }
-    var words = filterText.toLowerCase().split(/\s+/).filter(Boolean);
-    list.querySelectorAll(".lbh-row").forEach(function (row) {
-      var text = row.getAttribute("data-search") || "";
-      row.hidden = !words.every(function (word) { return text.indexOf(word) >= 0; });
-    });
-  }
-
-  /* A re-rendered list keeps what was typed in its search box, and the
-     cursor in it. */
-  function restore() {
-    var list = root();
-    if (!list) { return; }
-    var search = list.querySelector(".lbh-search");
-    if (search && search.value !== filterText) {
-      search.value = filterText;
-      if (searchFocused) {
-        search.focus();
-        try { search.setSelectionRange(filterText.length, filterText.length); } catch (error) { /* not a text input */ }
-      }
-    }
-    applyFilter();
-  }
-
   window.wgpQueueHistory.handlers[NS] = function (action, value) {
-    if (action === "filter") {
-      filterText = String(value || "");
-      applyFilter();
-      return;
-    }
     if (action === "clear" && !window.confirm(
-      "Forget every task that is no longer in the queue? Their saved settings are deleted.")) {
+      "Remove every task that is no longer in the queue from the history? Their saved settings are deleted.")) {
       return;
     }
     send(action, value);
   };
 
-  document.addEventListener("focusin", function (event) {
-    if (event.target && event.target.classList && event.target.classList.contains("lbh-search")) {
-      searchFocused = !!(root() && root().contains(event.target));
-    }
-  });
-  document.addEventListener("focusout", function (event) {
-    if (event.target && event.target.classList && event.target.classList.contains("lbh-search")) {
-      searchFocused = false;
-    }
-  });
-
-  var observed = null;
-  function watch() {
-    var host = byId(LIST);
-    if (!host || host === observed) { return; }
-    observed = host;
-    new MutationObserver(restore).observe(host, { childList: true, subtree: true });
-    restore();
-  }
-
   // While a task is queued or running and the list is on screen, read the
   // queue again now and then, so Running turns into Done without a click.
   setInterval(function () {
-    watch();
     var list = root();
     if (!list || busy || document.hidden || !list.offsetParent) { return; }
     if (list.getAttribute("data-live") === "1") { send("refresh", ""); }
   }, POLL_MS);
-  watch();
 })();

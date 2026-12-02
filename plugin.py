@@ -273,7 +273,7 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         # read below goes through getattr with a fallback.
         for name in ("get_lora_dir", "get_model_def", "get_state_model_type", "refresh_lora_list", "server_config_filename",
                      "load_settings_from_file", "_save_queue_to_zip", "get_gen_info", "ATTACHMENT_KEYS", "lock",
-                     "get_model_name"):
+                     "get_model_name", "server_config"):
             self.request_global(name)
 
     def post_ui_setup(self, components: dict) -> dict:
@@ -680,7 +680,40 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         numbers = [value for value in [counter, *ids] if isinstance(value, int) and not isinstance(value, bool)]
         return max(numbers + [0]) + 1
 
+    def _wangp_root(self) -> str:
+        """WanGP's folder: where wgp.py, which defines the globals, lives."""
+        for name in ("get_gen_info", "load_settings_from_file", "get_lora_dir"):
+            function = getattr(self, name, None)
+            path = getattr(function, "__globals__", {}).get("__file__") if callable(function) else None
+            if isinstance(path, str) and path:
+                return os.path.dirname(os.path.abspath(path))
+        return os.getcwd()
+
+    def _history_css(self, list_id: str) -> str:
+        """WanGP's own rules for its queue table, aimed at the history, so the
+        two look the same; the copy shipped with the plugin when WanGP's
+        stylesheet cannot be read."""
+        asset = _read_asset("queue_history.css")
+        extras, _, fallback = asset.partition(qh.CSS_FALLBACK_MARK)
+        rules = ""
+        try:
+            path = os.path.join(self._wangp_root(), "shared", "gradio", "ui_styles.css")
+            with open(path, "r", encoding="utf-8") as handle:
+                rules = qh.queue_css(handle.read(), f"#{list_id}")
+        except OSError:
+            rules = ""
+        if not rules:
+            rules = fallback
+        return (extras + "\n" + rules).replace("#__LIST__", f"#{list_id}")
+
+    def _queue_scheme(self) -> str:
+        config = getattr(self, "server_config", None)
+        scheme = config.get("queue_color_scheme", "pastel") if isinstance(config, dict) else "pastel"
+        return str(scheme or "pastel")
+
     def _build_history(self, components: dict):
+        """Queue History, built the way WanGP builds Queue Management: an
+        accordion holding an HTML table and a row of small buttons."""
         state = components["state"]
         main = components["main"]
         queue_html = components.get("queue_html")
@@ -699,53 +732,66 @@ class LoraBrowserPlugin(WAN2GPPlugin):
             "__ACTION_ID__": f"lbh_action_{key}",
             "__ACTION_BTN__": f"lbh_action_btn_{key}",
         }
-        style = f"<style>{_read_asset('queue_history.css')}</style>"
+        style = f"<style>{self._history_css(ids['__LIST_ID__'])}</style>"
         script = _read_asset("queue_history.js")
         for placeholder, value in ids.items():
             script = script.replace(placeholder, value)
 
-        def view(state_value, shown, note="", live=False) -> str:
+        def view(state_value, shown, live=False):
             history = self._history
             if history is None:
-                return ""
+                return "", gr.update(visible=False)
             gen = self._watch_gen(state_value)
             if gen is not None:
                 self._observe(gen)
             shown = max(qh.PAGE, int(shown or qh.PAGE))
             entries = history.entries()
             thumbs = {entry["uid"]: history.thumb_uri(entry) for entry in entries[:shown]}
-            # The style travels with the list: a block of its own would leave
-            # an empty gap above it.
-            return style + qh.render(entries, ns, shown, thumbs, note, can_load, can_queue, live)
+            # The style travels with the table: a block of its own would
+            # leave a gap in the accordion.
+            table = qh.render(entries, ns, shown, thumbs, can_load, can_queue, live, self._queue_scheme())
+            return style + table, gr.update(visible=len(entries) > shown)
 
         def show(state_value, shown):
             return view(state_value, shown)
 
+        def more(state_value, shown):
+            shown = max(qh.PAGE, int(shown or qh.PAGE)) + qh.PAGE
+            return (*view(state_value, shown), shown)
+
         def act(action_json, state_value, shown):
-            (note, live), shown, form, model, queued = self._history_act(
+            (note, warn, live), shown, form, model, queued = self._history_act(
                 action_json, state_value, shown, loader if can_load else None, can_queue)
-            outputs = [view(state_value, shown, note, live), shown]
+            if note:
+                (gr.Warning if warn else gr.Info)(note)
+            outputs = [*view(state_value, shown, live), shown]
             if can_load:
                 outputs += [form, model]
             if can_queue:
                 outputs.append(queued)
             return outputs
 
-        with gr.Accordion("Queue History", open=False, elem_classes=["wgp-queue-history"]) as box:
-            listing = gr.HTML(value="", elem_id=ids["__LIST_ID__"])
+        with gr.Accordion("Queue History", open=False) as box:
+            with gr.Row():
+                listing = gr.HTML(value="", elem_id=ids["__LIST_ID__"])
             shown = gr.State(qh.PAGE)
             with gr.Row(visible=False):
                 action_box = gr.Text(elem_id=ids["__ACTION_ID__"], value="")
                 action_btn = gr.Button(elem_id=ids["__ACTION_BTN__"])
+            with gr.Row():
+                more_btn = gr.Button("Show Older", size="sm", visible=False)
+                clear_btn = gr.Button("Clear History", size="sm", variant="stop")
 
         main.load(fn=None, js=f"() => {{ {script} }}")
-        main.load(fn=show, inputs=[state, shown], outputs=[listing], show_progress="hidden")
+        main.load(fn=show, inputs=[state, shown], outputs=[listing, more_btn], show_progress="hidden")
         if queue_html is not None and hasattr(queue_html, "change"):
             # WanGP redraws its queue whenever a task enters or leaves it.
-            queue_html.change(fn=show, inputs=[state, shown], outputs=[listing], show_progress="hidden")
+            queue_html.change(fn=show, inputs=[state, shown], outputs=[listing, more_btn], show_progress="hidden")
         if hasattr(box, "expand"):
-            box.expand(fn=show, inputs=[state, shown], outputs=[listing], show_progress="hidden")
-        outputs = [listing, shown]
+            box.expand(fn=show, inputs=[state, shown], outputs=[listing, more_btn], show_progress="hidden")
+        clear_btn.click(fn=None, js="() => { window.wgpQueueHistory && window.wgpQueueHistory('%s', 'clear', ''); }" % ns)
+        more_btn.click(fn=more, inputs=[state, shown], outputs=[listing, more_btn, shown], show_progress="hidden")
+        outputs = [listing, more_btn, shown]
         if can_load:
             outputs += [refresh_trigger, model_target]
         if can_queue:
@@ -756,8 +802,9 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         return box
 
     def _history_act(self, action_json, state_value, shown, loader, can_queue) -> tuple:
-        """One button in the list.  Returns ((note, live), shown, the form's
-        refresh trigger, the model target, the queue trigger)."""
+        """One button in the list.  Returns ((message, is a warning, keep
+        refreshing), shown, the form's refresh trigger, the model target, the
+        queue trigger).  The message goes to WanGP's own notices."""
         history = self._history
         keep = gr.update()
         form, model, queued = keep, keep, keep
@@ -767,10 +814,10 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         except ValueError:
             request = {}
         if not isinstance(request, dict) or history is None:
-            return ("", False), shown, form, model, queued
+            return ("", False, False), shown, form, model, queued
         action = str(request.get("action") or "")
         uid = str(request.get("uid") or "")
-        note, live = "", False
+        note, warn, live = "", False, False
         try:
             if action == "more":
                 shown += qh.PAGE
@@ -778,12 +825,14 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                 history.forget([uid])
             elif action == "clear":
                 count = history.clear()
-                note = f"Forgot {count} task{'s' if count != 1 else ''}." if count else ""
+                note = (f"Removed {count} task{'s' if count != 1 else ''} from the history." if count
+                        else "Tasks still in the queue stay in the history.")
             elif action == "load":
                 if loader is None:
                     raise LookupError("This WanGP cannot load settings from the history.")
                 path = history.settings_file(uid)
                 try:
+                    # WanGP says what it loaded, as for a settings file.
                     result = loader(state_value, path)
                 finally:
                     try:
@@ -792,7 +841,6 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                         pass
                 if isinstance(result, (tuple, list)) and len(result) >= 2:
                     form, model = result[0], result[1]
-                note = "Its settings are in the form."
             elif action == "requeue":
                 gen = self._gen_of(state_value)
                 if not can_queue or gen is None:
@@ -811,13 +859,15 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                         lock.release()
                 # A new value makes WanGP's "Load Queue" read gen["inline_queue"].
                 queued = f"lora-browser-history-{time.time():.6f}"
-                note, live = "Added to the end of the queue.", True
+                prompt = str(tasks[0]["params"].get("prompt") or "")
+                note = f"Added to the queue again: '{prompt[:100]}'" if prompt else "Added to the queue again."
+                live = True
         except LookupError as error:
-            note = str(error)
+            note, warn = str(error), True
         except Exception as error:
-            note = f"That did not work: {error}"
+            note, warn = f"That did not work: {error}", True
             traceback.print_exc()
-        return (note, live), shown, form, model, queued
+        return (note, warn, live), shown, form, model, queued
 
     # ---------------------------------------------------------- payload
 

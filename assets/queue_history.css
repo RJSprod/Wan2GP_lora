@@ -1,169 +1,114 @@
-/* Queue history: one row per task that entered WanGP's queue.
-   Colours come from the Gradio theme, so it follows WanGP's light and dark.
-   Sizes are set here, not left to Gradio's prose styles, which shrink
-   buttons and enlarge inputs inside a gr.HTML. */
+/* Queue History is drawn as WanGP draws its queue (wgp.py generate_queue_html)
+   and styled by WanGP's own queue rules: the plugin reads them from WanGP's
+   shared/gradio/ui_styles.css when it builds the page, aimed at the history.
+   Below the marker is a copy of those rules from WanGP 20.40, used only when
+   that file cannot be read. Above it, the little the history adds. */
 
-.lbh {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--body-text-color);
-  font-size: 14px;
-  line-height: 1.4;
+#__LIST__ .lbh-when {
+    font-size: 0.8em;
+    opacity: 0.75;
+    white-space: nowrap;
 }
 
-.lbh-bar {
-  display: flex;
-  gap: 6px;
-  align-items: stretch;
+/* --- WanGP 20.40 queue rules --- */
+#__LIST__ .pastel-row {
+    background-color: hsl(var(--item-hue, 0), 80%, 92%);
 }
-
-.lbh .lbh-search {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 34px;
-  margin: 0;
-  padding: 0 10px;
-  border: 1px solid var(--border-color-primary);
-  border-radius: var(--radius-sm, 4px);
-  background: var(--input-background-fill);
-  color: var(--input-text-color, var(--body-text-color));
-  font: inherit;
-  font-size: 14px;
+#__LIST__ .pastel-row td,
+#__LIST__ .pastel-row td * {
+    color: #111827;
 }
-
-.lbh .lbh-btn {
-  flex: 0 0 auto;
-  min-height: 30px;
-  margin: 0;
-  padding: 4px 12px;
-  border: 1px solid var(--border-color-primary);
-  border-radius: var(--radius-sm, 4px);
-  background: var(--button-secondary-background-fill, var(--background-fill-secondary));
-  color: var(--body-text-color);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.2;
-  cursor: pointer;
+#__LIST__ .alternating-grey-row.even-row {
+    background-color: #F8FAFC; 
 }
-
-.lbh-bar .lbh-btn { min-height: 34px; min-width: 34px; }
-/* Gradio's prose styles give all but the last child a bottom margin. */
-.lbh-bar > *, .lbh-actions > * { margin: 0 !important; }
-.lbh-actions > .lbh-x { margin-left: auto !important; }
-.lbh .lbh-btn:hover { border-color: var(--color-accent); }
-.lbh .lbh-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
-
-.lbh .lbh-primary {
-  border-color: var(--color-accent);
-  font-weight: 600;
+@media (prefers-color-scheme: dark) {
+#__LIST__ tr:hover td {
+         background-color: rgba(255, 255, 255, 0.1) !important;
+    }
+#__LIST__ .alternating-grey-row.even-row {
+        background-color: #2a3748; 
+    }
+#__LIST__ .alternating-grey-row {
+        background-color: transparent;
+    }
 }
-
-.lbh .lbh-x {
-  margin-left: auto;
-  min-width: 30px;
-  padding: 4px 8px;
-  color: var(--body-text-color-subdued);
+#__LIST__ table {
+    font-family: 'Segoe UI', 'Roboto', 'Helvetica Neue', sans-serif;
+    width: 100%;
+    border-collapse: collapse;
+    font-size: calc(14px * var(--wangp-ui-scale));
+    table-layout: fixed;
 }
-
-.lbh .lbh-more { align-self: center; }
-
-.lbh-note {
-  padding: 6px 10px;
-  border-left: 3px solid var(--color-accent);
-  background: var(--background-fill-secondary);
+#__LIST__ th {
+    text-align: left;
+    padding: calc(10px * var(--wangp-ui-scale)) calc(8px * var(--wangp-ui-scale));
+    border-bottom: 2px solid #4a5568;
+    font-weight: bold;
+    font-size: calc(11px * var(--wangp-ui-scale));
+    text-transform: uppercase;
+    color: #a0aec0;
+    white-space: nowrap;
 }
-
-.lbh-empty {
-  padding: 16px 8px;
-  text-align: center;
-  color: var(--body-text-color-subdued);
+#__LIST__ td {
+    padding: calc(8px * var(--wangp-ui-scale));
+    border-bottom: 1px solid #2d3748;
+    vertical-align: middle;
 }
-
-.lbh-row {
-  display: flex;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-color-primary);
-  border-radius: var(--radius-md, 6px);
-  background: var(--background-fill-primary);
+#__LIST__ tr:hover td {
+    background-color: rgba(255, 255, 255, 0.6);
 }
-
-.lbh-row[hidden] { display: none; }
-
-.lbh .lbh-thumb {
-  flex: 0 0 64px;
-  width: 64px;
-  height: 64px;
-  margin: 0;
-  object-fit: cover;
-  border-radius: var(--radius-sm, 4px);
-  background: var(--background-fill-secondary);
+#__LIST__ .prompt-cell {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
-
-.lbh-body {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+#__LIST__ .action-button {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 1.3em;
+    padding: 0;
+    color: #718096;
+    transition: color 0.2s;
+    line-height: 1;
 }
-
-.lbh-head {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
+#__LIST__ .action-button:hover {
+    color: #e2e8f0;
 }
-
-.lbh-status {
-  padding: 0 7px;
-  border: 1px solid var(--border-color-primary);
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
+#__LIST__ .center-align {
+    text-align: center;
 }
-
-.lbh-running .lbh-status,
-.lbh-queued .lbh-status { border-color: var(--color-accent); color: var(--color-accent); }
-.lbh-failed .lbh-status,
-.lbh-lost .lbh-status,
-.lbh-stopped .lbh-status { border-style: dashed; }
-
-.lbh-when {
-  margin-left: auto;
-  color: var(--body-text-color-subdued);
-  font-size: 12px;
-  white-space: nowrap;
+#__LIST__ .text-left {
+    text-align: left;
 }
-
-.lbh-prompt {
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+#__LIST__ .hover-image img {
+    max-width: calc(50px * var(--wangp-ui-scale));
+    max-height: calc(50px * var(--wangp-ui-scale));
+    object-fit: contain;
+    display: block;
+    margin: auto;
 }
-
-.lbh-meta,
-.lbh-out,
-.lbh-error {
-  color: var(--body-text-color-subdued);
-  font-size: 12px;
-  overflow-wrap: anywhere;
+#__LIST__ .draggable-row {
+    cursor: grab;
 }
-
-.lbh-error { color: var(--body-text-color); }
-
-.lbh-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  margin-top: 4px;
+#__LIST__ tr.dragging {
+    opacity: 0.5;
+    background: #2d3748;
 }
-
-@media (pointer: coarse) {
-  .lbh .lbh-btn { min-height: 44px; }
-  .lbh .lbh-x { min-width: 44px; }
+#__LIST__ tr.drag-over-top {
+    border-top: 6px solid #4299e1;
+}
+#__LIST__ tr.drag-over-bottom {
+    border-bottom: 6px solid #4299e1;
+}
+#__LIST__ .action-button svg {
+    width: calc(20px * var(--wangp-ui-scale));
+    height: calc(20px * var(--wangp-ui-scale));
+}
+#__LIST__ .drag-handle svg {
+    width: calc(20px * var(--wangp-ui-scale));
+    height: calc(20px * var(--wangp-ui-scale));
+}
+#__LIST__ .action-button:hover svg {
+    fill: #e2e8f0;
 }

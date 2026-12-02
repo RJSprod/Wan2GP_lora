@@ -39,6 +39,7 @@ import html
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -460,7 +461,7 @@ class QueueHistory:
                     return False
                 if entry.get("rev") != rev:
                     return False
-                entry["saved"], entry["media"] = bool(manifest), media
+                entry["saved"], entry["media"], entry["tried"] = bool(manifest), media, True
                 return True
 
     def _store(self, uid: str, task: dict) -> tuple[list, list[str]]:
@@ -829,7 +830,7 @@ def _int(value) -> int:
 # ----------------------------------------------------------------- list
 
 STATUS_TEXT = {
-    QUEUED: ("In queue", "Waiting in WanGP's queue."),
+    QUEUED: ("Queued", "Waiting in WanGP's queue."),
     RUNNING: ("Running", "WanGP is running it now."),
     DONE: ("Done", "It ran and made what is listed."),
     STOPPED: ("Stopped", "It started but made nothing: aborted, or it failed."),
@@ -852,84 +853,150 @@ def _when(timestamp) -> str:
     return moment.strftime("%Y-%m-%d %H:%M")
 
 
-def _button(ns: str, action: str, uid: str, text: str, title: str, extra: str = "") -> str:
+#: WanGP's queue icons, served by WanGP itself, as its queue uses them.
+EDIT_ICON = "/gradio_api/file=icons/edit.svg"
+REMOVE_ICON = "/gradio_api/file=icons/remove.svg"
+#: "Queue again": WanGP has no icon for it; this one is drawn in the colours
+#: of its edit icon and shown as its icons are, an image in the button.
+REQUEUE_ICON = "data:image/svg+xml;base64," + base64.b64encode(
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">'
+    b'<path d="M51 36A19 19 0 1 1 41.5 19.5" fill="none" stroke="#5F7D8B" stroke-width="10" stroke-linecap="round"/>'
+    b'<path d="M54.5 27 L33 31 L45 9 Z" fill="#42A5F5"/></svg>').decode("ascii")
+
+
+def row_hue(task_id) -> int:
+    """The pastel hue WanGP's queue gives a task, so a task keeps its colour
+    from the queue to the history."""
+    return int((_int(task_id) * 137.508 + 22241) % 360)
+
+
+def _icon_button(ns: str, action: str, uid: str, title: str, icon: str) -> str:
     esc = html.escape
-    classes = "lbh-btn" + (f" {extra}" if extra else "")
-    return (f'<button type="button" class="{classes}" title="{esc(title)}" aria-label="{esc(title)}" '
-            f'onclick="wgpQueueHistory(\'{esc(ns)}\', \'{action}\', \'{esc(uid)}\')">{text}</button>')
+    face = f'<img src="{esc(icon)}" alt="" style="width: 20px; height: 20px;">'
+    return (f'<button onclick="wgpQueueHistory(\'{esc(ns)}\', \'{action}\', \'{esc(uid)}\')" '
+            f'class="action-button" title="{esc(title)}" aria-label="{esc(title)}">{face}</button>')
+
+
+def summary(entry: dict) -> str:
+    """Everything about an entry the table has no column for, for its tooltip."""
+    label, meaning = STATUS_TEXT.get(str(entry.get("status") or QUEUED), (str(entry.get("status")), ""))
+    lines = [f"{label}: {meaning}"]
+    if entry.get("error"):
+        lines.append(str(entry["error"]))
+    details = [str(entry.get("model") or entry.get("model_type") or "")]
+    if entry.get("resolution"):
+        details.append(str(entry["resolution"]))
+    if entry.get("loras"):
+        details.append(f'{entry["loras"]} LoRA{"s" if entry["loras"] != 1 else ""}')
+    if entry.get("seed") not in (None, 0, -1):
+        details.append(f'seed {entry["seed"]}')
+    lines.append(" · ".join(item for item in details if item))
+    outputs = [os.path.basename(str(path)) for path in entry.get("outputs") or []]
+    if outputs:
+        lines.append("Made: " + ", ".join(outputs))
+    if not entry.get("saved"):
+        lines.append("Its settings could not be saved." if entry.get("tried") or entry.get("status") not in IN_QUEUE
+                     else "Saving its settings...")
+    return "\n".join(line for line in lines if line)
 
 
 def render(entries: list[dict], ns: str, shown: int = PAGE, thumbs: dict[str, str] | None = None,
-           note: str = "", can_load: bool = True, can_queue: bool = True, live: bool = False) -> str:
-    """The history list as HTML for a ``gr.HTML``.  Each button calls
-    ``wgpQueueHistory(ns, action, uid)``, which the plugin installs."""
+           can_load: bool = True, can_queue: bool = True, live: bool = False, scheme: str = "pastel") -> str:
+    """The history as WanGP's queue shows its tasks: the same table, columns,
+    row colours and icon buttons, styled by WanGP's own queue rules (see
+    :func:`queue_css`).  Each button calls ``wgpQueueHistory(ns, action,
+    uid)``, which the plugin installs."""
     esc = html.escape
     thumbs = thumbs or {}
-    count = len(entries)
     live = live or any(entry.get("status") in IN_QUEUE for entry in entries)
-    parts = [f'<div class="lbh" data-ns="{esc(ns)}" data-live="{int(live)}">', '<div class="lbh-bar">']
-    parts.append(f'<input class="lbh-search" type="search" placeholder="Search {count} task{"s" if count != 1 else ""}" '
-                 f'aria-label="Search the history" oninput="wgpQueueHistory(\'{esc(ns)}\', \'filter\', this.value)">')
-    parts.append(_button(ns, "refresh", "", "&#x21bb;", "Read the queue again"))
-    if any(entry.get("status") not in IN_QUEUE for entry in entries):
-        parts.append(_button(ns, "clear", "", "Clear", "Forget every task that is no longer queued"))
-    parts.append('</div>')
-    if note:
-        parts.append(f'<div class="lbh-note" role="status">{esc(note)}</div>')
     if not entries:
-        parts.append('<div class="lbh-empty">Nothing has been queued yet. Every task that enters the queue '
-                     'is listed here from then on, whether it finishes or not.</div>')
-    for entry in entries[:max(1, shown)]:
+        return (f'<div data-ns="{esc(ns)}" data-live="{int(live)}" class="lbh" '
+                f'style=\'text-align: center; color: grey; padding: 20px;\'>No task has entered the queue yet.</div>')
+    rows = []
+    for index, entry in enumerate(entries[:max(1, shown)]):
         uid = str(entry.get("uid", ""))
         status = str(entry.get("status") or QUEUED)
-        label, meaning = STATUS_TEXT.get(status, (status, ""))
+        label = STATUS_TEXT.get(status, (status, ""))[0]
         prompt = str(entry.get("prompt") or "")
-        short = prompt if len(prompt) <= 160 else prompt[:157] + "..."
-        details = [str(entry.get("model") or entry.get("model_type") or "")]
-        if entry.get("resolution"):
-            details.append(str(entry["resolution"]))
-        if entry.get("length"):
-            details.append(f'{entry["length"]} frames')
-        if entry.get("steps"):
-            details.append(f'{entry["steps"]} steps')
-        if entry.get("loras"):
-            details.append(f'{entry["loras"]} LoRA{"s" if entry["loras"] != 1 else ""}')
-        if (entry.get("repeats") or 1) > 1:
-            details.append(f'x{entry["repeats"]}')
-        searchable = " ".join([prompt, *details, label]).lower()
+        full = esc(prompt)
+        short = esc(prompt[:97]) + "..." if len(prompt) > 100 else full
         picture = thumbs.get(uid) or ""
-        parts.append(f'<div class="lbh-row lbh-{esc(status)}" data-search="{esc(searchable)}">')
-        if picture.startswith("data:image/"):
-            parts.append(f'<img class="lbh-thumb" src="{esc(picture)}" alt="">')
-        parts.append('<div class="lbh-body">')
-        title = meaning + (f" {entry['error']}" if entry.get("error") else "")
-        parts.append(f'<div class="lbh-head"><span class="lbh-status" title="{esc(title)}">{esc(label)}</span>'
-                     f'<span class="lbh-when">{esc(_when(entry.get("added")))}</span></div>')
-        parts.append(f'<div class="lbh-prompt" title="{esc(prompt)}">{esc(short) if short else "<i>No prompt</i>"}</div>')
-        parts.append(f'<div class="lbh-meta">{esc(" · ".join(item for item in details if item))}</div>')
-        if entry.get("error"):
-            parts.append(f'<div class="lbh-error">{esc(str(entry["error"]))}</div>')
-        outputs = [str(path) for path in entry.get("outputs") or []]
-        if outputs:
-            names = ", ".join(os.path.basename(path) for path in outputs[:3])
-            more = f" and {len(outputs) - 3} more" if len(outputs) > 3 else ""
-            parts.append(f'<div class="lbh-out" title="{esc(chr(10).join(outputs))}">{esc(names + more)}</div>')
-        parts.append('<div class="lbh-actions">')
+        image = (f'<div class="hover-image"><img src="{esc(picture)}" alt="" /></div>'
+                 if picture.startswith("data:image/") else "")
         saved = bool(entry.get("saved"))
         editing = str(entry.get("mode") or "").startswith("edit_")
-        if can_load and saved and not editing:
-            parts.append(_button(ns, "load", uid, "Load", "Put these settings in the form, as loading them from a file does"))
-        if can_queue and saved:
-            parts.append(_button(ns, "requeue", uid, "Queue again", "Add this task to the end of the queue, as it was", "lbh-primary"))
-        if not saved and status in IN_QUEUE:
-            parts.append('<span class="lbh-meta">Saving its settings...</span>')
-        elif not saved:
-            parts.append('<span class="lbh-meta">Its settings could not be saved.</span>')
-        if status not in IN_QUEUE:
-            parts.append(_button(ns, "forget", uid, "&times;", "Forget this task", "lbh-x"))
-        parts.append('</div></div></div>')
-    if count > shown:
-        parts.append(_button(ns, "more", "", f"Show {min(PAGE, count - shown)} more of {count - shown}",
-                             "Show older tasks", "lbh-more"))
-    parts.append('</div>')
-    return "".join(parts)
+        load = (_icon_button(ns, "load", uid, "Load its settings into the form", EDIT_ICON)
+                if can_load and saved and not editing else "")
+        again = (_icon_button(ns, "requeue", uid, "Queue it again", REQUEUE_ICON)
+                 if can_queue and saved else "")
+        forget = (_icon_button(ns, "forget", uid, "Remove it from the history", REMOVE_ICON)
+                  if status not in IN_QUEUE else "")
+        if scheme == "pastel":
+            row_class, row_style = "pastel-row", f"--item-hue: {row_hue(entry.get('task_id'))};"
+        else:
+            row_class, row_style = "alternating-grey-row" + (" even-row" if index % 2 == 0 else ""), ""
+        rows.append(
+            f'<tr class="{row_class} lbh-{esc(status)}" style="{row_style}" '
+            f'title="{esc(summary(entry))}">'
+            f'<td class="center-align">{esc(label)}<div class="lbh-when">{esc(_when(entry.get("added")))}</div></td>'
+            f'<td><div class="prompt-cell" title="{full}">{short}</div></td>'
+            f'<td class="center-align">{_int(entry.get("length")) or ""}</td>'
+            f'<td class="center-align">{_int(entry.get("steps")) or ""}</td>'
+            f'<td class="center-align">{image}</td>'
+            f'<td class="center-align">{load}</td>'
+            f'<td class="center-align">{again}</td>'
+            f'<td class="center-align">{forget}</td>'
+            '</tr>')
+    table = (
+        '<table><thead><tr>'
+        '<th style="width:12%;" class="center-align">Status</th>'
+        '<th style="width:auto;" class="text-left">Prompt</th>'
+        '<th style="width:7%;" class="center-align">Length</th>'
+        '<th style="width:7%;" class="center-align">Steps</th>'
+        '<th style="width:10%;" class="center-align">Start/Ref</th>'
+        '<th style="width:4%;" class="center-align" title="Load"></th>'
+        '<th style="width:4%;" class="center-align" title="Queue again"></th>'
+        '<th style="width:4%;" class="center-align" title="Remove"></th>'
+        '</tr></thead><tbody>' + "".join(rows) + '</tbody></table>')
+    return (f'<div class="lbh" data-ns="{esc(ns)}" data-live="{int(live)}" '
+            f'style="max-height: 650px; overflow-y: auto;">{table}</div>')
+
+
+#: The selector WanGP's stylesheet gives its queue table.
+QUEUE_SELECTOR = "#queue_html_container"
+#: Where assets/queue_history.css's copy of WanGP's rules starts.
+CSS_FALLBACK_MARK = "/* --- WanGP 20.40 queue rules --- */"
+
+
+def _css_blocks(text: str) -> list[tuple[str, str]]:
+    """``text``'s top-level rules as (prelude, body) pairs."""
+    blocks, depth, start, prelude = [], 0, 0, ""
+    for index, char in enumerate(text):
+        if char == "{":
+            if depth == 0:
+                prelude, start = text[start:index].strip(), index + 1
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                blocks.append((prelude, text[start:index]))
+                start = index + 1
+            elif depth < 0:
+                return blocks                    # unbalanced: keep what was read
+    return blocks
+
+
+def queue_css(stylesheet: str, target: str) -> str:
+    """WanGP's rules for its queue table, from its own stylesheet, aimed at
+    ``target`` instead: the history looks the way the queue looks, in every
+    theme, and follows WanGP when that changes."""
+    text = re.sub(r"/\*.*?\*/", "", stylesheet or "", flags=re.S)
+    found = []
+    for prelude, body in _css_blocks(text):
+        if prelude.startswith("@media") or prelude.startswith("@supports"):
+            inner = queue_css(body, target)
+            if inner:
+                found.append(f"{prelude} {{\n{inner}\n}}")
+        elif QUEUE_SELECTOR in prelude and not prelude.startswith("@"):
+            found.append(f"{prelude.replace(QUEUE_SELECTOR, target)} {{{body}}}")
+    return "\n".join(found)

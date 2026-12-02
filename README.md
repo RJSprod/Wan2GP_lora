@@ -1044,32 +1044,40 @@ variable always wins.
 ## Queue History
 
 WanGP's queue forgets a task once it has run, and a crash forgets the whole
-queue. **Queue History**, a second drop-down under *Queue Management*, keeps
-every task that entered the queue — from the form, *Load Queue* or WanGP's
-assistant — newest first:
+queue. **Queue History** is a second drop-down right under *Queue Management*,
+built the way WanGP builds that one — the same accordion, the same table and
+row colours (each task keeps its colour from the queue), the same icon buttons
+and small buttons under it — and it lists every task that entered the queue,
+from the form, *Load Queue* or WanGP's assistant, newest first:
 
 - **Written down before it runs.** The plugin looks at the queue every second
   and saves a new task straight away, so a crash, closing WanGP or a lost
   queue cannot take it with it. Tasks that were in the queue when WanGP
   stopped show as **Lost**; if WanGP restores its queue (*Save and Quit*),
   they pick up where they were.
-- **What became of it.** *In queue*, *Running*, *Done* (with the files it
-  made), *Stopped* (it ran and made nothing: aborted or failed), *Removed*
-  (taken out before it ran), *Failed* (WanGP reported an error) or *Lost*.
-  An edit made in the queue is kept: the history holds the task as it ran.
-- **Load** puts the task's settings in the form, exactly as dropping a video
-  or a settings file on WanGP does — switching model if it was another one —
-  its images, videos and audio included.
-- **Queue again** adds the task to the end of the queue as it was, media and
-  all, without touching the form.
-- **Search** filters by prompt, model and status; **×** forgets one task,
-  **Clear** every task no longer queued. A task still in the queue cannot be
-  forgotten.
+- **Status** says what became of it: *Queued*, *Running*, *Done*, *Stopped*
+  (it ran and made nothing: aborted or failed), *Removed* (taken out before it
+  ran), *Failed* (WanGP reported an error) or *Lost*. Hover a row for the
+  rest: model, resolution, LoRAs, seed, the files it made, any error. An edit
+  made in the queue is kept: the history holds the task as it ran.
+- **Load** (the edit icon) puts the task's settings in the form, exactly as
+  dropping a video or a settings file on WanGP does — switching model if it
+  was another one — its images, videos and audio included.
+- **Queue again** (the round arrow) adds the task to the end of the queue as
+  it was, media and all, without touching the form.
+- **Remove** (the bin) forgets one task; **Clear History** every task no
+  longer queued, after asking. A task still in the queue stays. **Show
+  Older** appears once there are more tasks than the table shows.
+
+The table is styled by WanGP's own rules for its queue, read from WanGP's
+`shared/gradio/ui_styles.css` when the page is built, so it follows WanGP's
+themes and the queue's colour scheme setting; a copy of those rules ships with
+the plugin for a WanGP where that file cannot be read.
 
 Each task is saved the way WanGP saves a queue (its own `_save_queue_to_zip`),
 in `lora_browser_history/` next to WanGP's config. Images, videos and audio
 are kept once by content, so a control video used by fifty tasks takes its
-size once; forgetting tasks deletes what only they used. The newest 500 tasks
+size once; removing tasks deletes what only they used. The newest 500 tasks
 are kept. Post-processing tasks (upscale, film grain, …) can be queued again
 but not loaded: they have no form to load into.
 
