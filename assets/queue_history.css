@@ -1,0 +1,114 @@
+/* Queue History is drawn as WanGP draws its queue (wgp.py generate_queue_html)
+   and styled by WanGP's own queue rules: the plugin reads them from WanGP's
+   shared/gradio/ui_styles.css when it builds the page, aimed at the history.
+   Below the marker is a copy of those rules from WanGP 20.40, used only when
+   that file cannot be read. Above it, the little the history adds. */
+
+#__LIST__ .lbh-when {
+    font-size: 0.8em;
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
+/* --- WanGP 20.40 queue rules --- */
+#__LIST__ .pastel-row {
+    background-color: hsl(var(--item-hue, 0), 80%, 92%);
+}
+#__LIST__ .pastel-row td,
+#__LIST__ .pastel-row td * {
+    color: #111827;
+}
+#__LIST__ .alternating-grey-row.even-row {
+    background-color: #F8FAFC; 
+}
+@media (prefers-color-scheme: dark) {
+#__LIST__ tr:hover td {
+         background-color: rgba(255, 255, 255, 0.1) !important;
+    }
+#__LIST__ .alternating-grey-row.even-row {
+        background-color: #2a3748; 
+    }
+#__LIST__ .alternating-grey-row {
+        background-color: transparent;
+    }
+}
+#__LIST__ table {
+    font-family: 'Segoe UI', 'Roboto', 'Helvetica Neue', sans-serif;
+    width: 100%;
+    border-collapse: collapse;
+    font-size: calc(14px * var(--wangp-ui-scale));
+    table-layout: fixed;
+}
+#__LIST__ th {
+    text-align: left;
+    padding: calc(10px * var(--wangp-ui-scale)) calc(8px * var(--wangp-ui-scale));
+    border-bottom: 2px solid #4a5568;
+    font-weight: bold;
+    font-size: calc(11px * var(--wangp-ui-scale));
+    text-transform: uppercase;
+    color: #a0aec0;
+    white-space: nowrap;
+}
+#__LIST__ td {
+    padding: calc(8px * var(--wangp-ui-scale));
+    border-bottom: 1px solid #2d3748;
+    vertical-align: middle;
+}
+#__LIST__ tr:hover td {
+    background-color: rgba(255, 255, 255, 0.6);
+}
+#__LIST__ .prompt-cell {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#__LIST__ .action-button {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 1.3em;
+    padding: 0;
+    color: #718096;
+    transition: color 0.2s;
+    line-height: 1;
+}
+#__LIST__ .action-button:hover {
+    color: #e2e8f0;
+}
+#__LIST__ .center-align {
+    text-align: center;
+}
+#__LIST__ .text-left {
+    text-align: left;
+}
+#__LIST__ .hover-image img {
+    max-width: calc(50px * var(--wangp-ui-scale));
+    max-height: calc(50px * var(--wangp-ui-scale));
+    object-fit: contain;
+    display: block;
+    margin: auto;
+}
+#__LIST__ .draggable-row {
+    cursor: grab;
+}
+#__LIST__ tr.dragging {
+    opacity: 0.5;
+    background: #2d3748;
+}
+#__LIST__ tr.drag-over-top {
+    border-top: 6px solid #4299e1;
+}
+#__LIST__ tr.drag-over-bottom {
+    border-bottom: 6px solid #4299e1;
+}
+#__LIST__ .action-button svg {
+    width: calc(20px * var(--wangp-ui-scale));
+    height: calc(20px * var(--wangp-ui-scale));
+}
+#__LIST__ .drag-handle svg {
+    width: calc(20px * var(--wangp-ui-scale));
+    height: calc(20px * var(--wangp-ui-scale));
+}
+#__LIST__ .action-button:hover svg {
+    fill: #e2e8f0;
+}

@@ -4479,6 +4479,23 @@
       }));
       return;
     }
+    var lost = builds.lost || {};
+    var lostIds = Object.keys(lost);
+    if (lostIds.length) {
+      var names = [];
+      lostIds.forEach(function (key) {
+        (lost[key] || []).forEach(function (name) { if (names.indexOf(name) < 0) { names.push(name); } });
+      });
+      strong.textContent = "Cannot build " + plural(lostIds.length, "file", "files");
+      words.appendChild(document.createTextNode(": " + names.slice(0, 3).join(", ") +
+        (names.length > 3 ? " and " + (names.length - 3) + " more" : "") +
+        (names.length === 1 ? " is" : " are") + " not in WanGP's LoRA folder."));
+      words.appendChild(document.createElement("br"));
+      words.appendChild(document.createTextNode("Put " + (names.length === 1 ? "it" : "them") +
+        " anywhere in the LoRA folder and press Refresh. If you generate now, WanGP reports " +
+        (lostIds.length === 1 ? "the file" : "the files") + " as missing."));
+      return;
+    }
     strong.textContent = plural(builds.waiting, "file is", "files are") + " not built yet";
     words.appendChild(document.createElement("br"));
     words.appendChild(document.createTextNode("If you generate now, WanGP reports " +

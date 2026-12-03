@@ -26,6 +26,24 @@ from . import stack_modes as sm
 from .utils import display_name, normalize_id
 
 
+_ORIGINAL_EXTENSIONS = (".safetensors", ".sft")
+
+
+def file_key(lora_id: str) -> str:
+    """One key per LoRA file name, whatever folder it is in and whichever
+    extension it has: its stem, in lower case."""
+    name = display_name(normalize_id(lora_id))
+    stem, extension = os.path.splitext(name)
+    return (stem if extension.lower() in _ORIGINAL_EXTENSIONS else name).lower()
+
+
+def _size(path: str) -> int | None:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
 class StackFiles:
     def __init__(self, store: dv.Store | None, builder: bd.Builder, summaries: lf.SummaryCache,
                  inventory, sided: bool) -> None:
@@ -36,13 +54,19 @@ class StackFiles:
         #: LTX-2: LoRAs have a picture side and a sound side to choose between.
         self.sided = bool(sided)
         self.known = list(inventory.ids)
+        #: file key -> the LoRAs WanGP lists under that file name; and an
+        #: original's id -> the size the manifest recorded for it.  Both are
+        #: made the first time a LoRA is not where it was named.
+        self._by_name: dict[str, list] | None = None
+        self._sizes: dict[str, int] | None = None
+        self._moves: dict[str, str | None] = {}
 
     # ---------------------------------------------------------- originals
 
     def source(self, native_id: str) -> tuple[str, str]:
         return sm.source_of(native_id, self.known)
 
-    def path_of(self, source_id: str) -> str | None:
+    def _listed_path(self, source_id: str) -> str | None:
         entry = self.inventory.get(source_id)
         if entry is not None and entry.path:
             return entry.path
@@ -50,6 +74,83 @@ class StackFiles:
         if lora_dir and not os.path.isabs(source_id) and "://" not in source_id:
             return os.path.normpath(os.path.join(lora_dir, normalize_id(source_id)))
         return None
+
+    def path_of(self, source_id: str) -> str | None:
+        """Where ``source_id``'s file is: where it is named, or -- moved since
+        a stack, a recipe or a built file named it -- where WanGP lists a
+        LoRA of the same file name now (:meth:`moved`)."""
+        path = self._listed_path(source_id)
+        if path and os.path.isfile(path):
+            return path
+        moved = self.moved(source_id)
+        return moved or path
+
+    def locate(self, source_id: str) -> str | None:
+        """Where an original is now, or None: for checking a built file
+        against the original it was made from."""
+        path = self.path_of(source_id)
+        return path if path and os.path.isfile(path) else None
+
+    def moved(self, source_id: str) -> str | None:
+        """The file a LoRA that is not where it was named has moved to.
+
+        WanGP lists every LoRA in the model's LoRA folder, subfolders and all,
+        so a LoRA moved inside it -- or a whole folder moved to another drive
+        and set as WanGP's LoRA folder -- is still listed, under another path.
+        It is the one listed LoRA with the same file name; where several
+        have it, the one whose size the manifest recorded, then the one in a
+        folder of the same name.  None when there is none, or no telling.
+        """
+        value = normalize_id(source_id)
+        if value in self._moves:
+            return self._moves[value]
+        found = None
+        if value and "://" not in value:
+            candidates = [entry for entry in self._named().get(file_key(value), [])
+                          if entry.id != value and entry.path and os.path.isfile(entry.path)]
+            if len(candidates) > 1:
+                size = self._recorded_sizes().get(value)
+                sized = [entry for entry in candidates if size is not None and _size(entry.path) == size]
+                if sized:
+                    candidates = sized
+            if len(candidates) > 1:
+                folder = os.path.basename(os.path.dirname(value)).lower()
+                same = [entry for entry in candidates
+                        if os.path.basename(os.path.dirname(entry.id)).lower() == folder]
+                if len(same) == 1:
+                    candidates = same
+            if len(candidates) == 1:
+                found = candidates[0].path
+        self._moves[value] = found
+        return found
+
+    def _named(self) -> dict[str, list]:
+        if self._by_name is None:
+            found: dict[str, list] = {}
+            for entry in getattr(self.inventory, "entries", []) or []:
+                if entry.path and dv.parse(entry.id) is None:
+                    found.setdefault(file_key(entry.id), []).append(entry)
+            self._by_name = found
+        return self._by_name
+
+    def _recorded_sizes(self) -> dict[str, int]:
+        if self._sizes is None:
+            sizes: dict[str, int] = {}
+            try:
+                manifest = self.store.manifest() if self.store is not None else {}
+            except OSError:
+                manifest = {}
+            for entry in manifest.values():
+                for source in (entry.get("sources") or []) if isinstance(entry, dict) else []:
+                    if isinstance(source, dict) and source.get("id") and isinstance(source.get("size"), int):
+                        sizes.setdefault(normalize_id(source["id"]), source["size"])
+            self._sizes = sizes
+        return self._sizes
+
+    def ready(self, native_id: str) -> bool:
+        """The built file is on disk and made from its originals as they are
+        now -- wherever they moved."""
+        return self.store is not None and self.store.ready(native_id, self.locate)
 
     def summary(self, source_id: str) -> lf.StreamSummary | None:
         return self.summaries.get(self.path_of(source_id))
@@ -237,7 +338,7 @@ class StackFiles:
             return {"state": "queued"}
         if busy == "failed":
             return {"state": "failed", "error": self.builder.failure(native_id)}
-        if self.store.ready(native_id):
+        if self.ready(native_id):
             entry = self.store.entry(native_id) or {}
             state = {"state": "built"}
             try:
@@ -257,10 +358,48 @@ class StackFiles:
 
     # ------------------------------------------------------------ building
 
+    def adopt(self, native_id: str) -> bd.Job | None:
+        """``native_id`` as it was built for another LoRA folder -- this one,
+        before it moved -- brought over instead of built again, when it was
+        made from the originals exactly as they are here now."""
+        if self.store is None:
+            return None
+        try:
+            found = self.store.elsewhere(native_id)
+        except OSError:
+            return None
+        for path, entry in found:
+            if self._made_from_here(entry):
+                label = str(entry.get("label") or display_name(native_id))
+                return bd.adopt_job(self.store, native_id, path, entry, label)
+        return None
+
+    def _made_from_here(self, entry: dict) -> bool:
+        """Every original a manifest entry names is here, with the size and
+        modification time it was built from -- the test a file built here
+        passes to be used (:meth:`derived.Store.stale`)."""
+        sources = [source for source in entry.get("sources") or [] if isinstance(source, dict)]
+        if not sources:
+            return False
+        for source in sources:
+            lora_id = str(source.get("id") or "")
+            if not lora_id or dv.parse(lora_id) is not None or "size" not in source:
+                # A copy of a built file is made again from the file: seconds.
+                return False
+            now = self.store.source_stamp(lora_id, self.locate(lora_id))
+            if now.get("size") != source.get("size"):
+                return False
+            if abs(float(now.get("mtime", 0)) - float(source.get("mtime", 0))) > 1e-3:
+                return False
+        return True
+
     def job(self, stack, native_id: str) -> bd.Job | None:
         parsed = dv.parse(native_id)
         if parsed is None or self.store is None:
             return None
+        adopted = self.adopt(native_id)
+        if adopted is not None:
+            return adopted
         if parsed.kind == "split":
             if not self.sided:
                 return None
@@ -293,9 +432,12 @@ class StackFiles:
         """A shrunk file's copy in one mode, made from the built file itself:
         the file is built first when it is not there, then copied."""
         base = parsed.base
-        if not self.store.ready(base):
+        if not self.ready(base):
             if self.builder.busy(base) in ("building", "queued"):
                 return None
+            adopted = self.adopt(base)
+            if adopted is not None:
+                return adopted
             group = sm.group_of(stack, native_id)
             track = next((key for key, value in group.bakes.items() if value == native_id), None) if group else None
             if track is None:
@@ -339,9 +481,10 @@ class StackFiles:
             return None
         parsed = dv.parse(native_id)
         if parsed is not None and parsed.kind == "bake" and parsed.mode:
-            if not self.store.ready(parsed.base):
-                return None if self.builder.busy(parsed.base) in ("building", "queued") \
-                    else self.recipe_job(parsed.base, parsed.size)
+            if not self.ready(parsed.base):
+                if self.builder.busy(parsed.base) in ("building", "queued"):
+                    return None
+                return self.adopt(parsed.base) or self.recipe_job(parsed.base, parsed.size)
             return bd.split_job(self.store, native_id, parsed.base, self.store.path(parsed.base), parsed.mode,
                                 str(recipe.get("label") or "Shrunk file") if recipe else "Shrunk file")
         if not recipe or recipe.get("kind") != "bake":
@@ -429,7 +572,7 @@ class StackFiles:
             if dv.parse(native_id) is None or self.builder.busy(native_id):
                 continue
             try:
-                if self.store.ready(native_id):
+                if self.ready(native_id):
                     continue
             except OSError:
                 return
@@ -443,8 +586,47 @@ class StackFiles:
             return []
         return [
             native_id for native_id in stack.ids
-            if dv.parse(native_id) is not None and not self.store.ready(native_id)
+            if dv.parse(native_id) is not None and not self.ready(native_id)
         ]
+
+    def originals(self, stack, native_id: str) -> list[str]:
+        """The original LoRAs a built file is made from, as named."""
+        parsed = dv.parse(native_id)
+        if parsed is None:
+            return []
+        if parsed.kind == "split":
+            return [dv.original_id(parsed, self.known)]
+        if parsed.mode:
+            if self.ready(parsed.base):
+                return []
+            return self.originals(stack, parsed.base)
+        group = sm.group_of(stack, native_id)
+        track = next((key for key, value in group.bakes.items() if value in (native_id, parsed.base)), None) \
+            if group else None
+        if track is not None:
+            return [self.source(member)[0] for member in self.bakeable(group, track)]
+        try:
+            recipe = self.store.recipe(native_id) if self.store is not None else None
+        except OSError:
+            recipe = None
+        return [normalize_id(item.get("id")) for item in (recipe or {}).get("members") or []
+                if isinstance(item, dict) and item.get("id")]
+
+    def lost(self, stack) -> dict[str, list[str]]:
+        """Selected built files that cannot be built because an original
+        they are made from is nowhere in WanGP's LoRA folder -- not where
+        it was, and not moved (:meth:`moved`) -- with those originals'
+        names.  A file already being built, or one brought over from an
+        earlier LoRA folder, is not lost."""
+        found: dict[str, list[str]] = {}
+        for native_id in self.waiting(stack):
+            if self.builder.busy(native_id):
+                continue
+            missing = [display_name(source) for source in self.originals(stack, native_id)
+                       if self.locate(source) is None]
+            if missing:
+                found[native_id] = missing
+        return found
 
     # ---------------------------------------------------------------- rows
 
