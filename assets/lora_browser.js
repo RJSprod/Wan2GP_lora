@@ -1188,9 +1188,10 @@
    *   [Phase 1  0.71] [Phase 2  ~ Per step]          (more than one phase)
    *   [ One strength | ~ Per step ]                   a phase is one or the other
    *   one strength:  [-]  ------ slider ------  [0.71]  [+]
-   *   per step:      a bar for every step -- tap or drag across them to
-   *                  select some -- then the same [-] slider [number] [+]
-   *                  for the selected ones
+   *   per step:      a bar for every step -- tap one to select it, only
+   *                  it -- then the same [-] slider [number] [+] for it.
+   *                  In Drag, a bar dragged up or down is set as it goes,
+   *                  the other steps following it by "Others follow"
    *
    * The slider covers 0..1; the number takes any strength WanGP takes, -2 as
    * well as 0.5, and -/+ move by 0.01 past either end. A value outside 0..1
@@ -2290,33 +2291,34 @@
       return { node: box, paint: null };
     }
     var slots = Math.max(1, schedule.slots);
-    var picked = pickedSteps(row, phase, slots);
+    // One step at a time.
+    var picked = pickedSteps(row, phase, slots).slice(0, 1);
+    var dragging = barPrefs().mode === "drag";
     var strip = document.createElement("div");
-    strip.className = "lb-bars" + (slots > 12 ? " lb-bars-dense" : "");
+    strip.className = "lb-bars" + (slots > 12 ? " lb-bars-dense" : "") + (dragging ? " lb-bars-drag" : "");
     strip.dataset.key = stepsKey(row, phase);
     strip.setAttribute("role", "group");
-    strip.setAttribute("aria-label", label + ": " + plural(slots, "step", "steps") + ". Tap or drag across to select");
+    strip.setAttribute("aria-label", label + ": " + plural(slots, "step", "steps") +
+      (dragging ? ". Drag a step up or down to set it" : ". Tap a step to select it") +
+      ". Left and Right select the step beside, Up and Down set it");
     for (var step = 1; step <= slots; step += 1) {
       strip.appendChild(buildBar(step, stepValue(row, phase, schedule, step), picked.indexOf(step) >= 0, slots));
     }
-    wireBarPicking(strip, row, phase, picked);
+    wireBars(strip, row, phase, function (value) {
+      // The dragged step is the selected one: its field follows it.
+      weight.paint(value);
+      range.paint([value]);
+    });
     box.appendChild(strip);
     var kept = keptPastEnd(schedule);
     if (kept) { box.appendChild(kept); }
 
     var pick = document.createElement("div");
     pick.className = "lb-steps-pick";
-    pick.appendChild(span("lb-steps-picked", !picked.length ? "Tap or drag across steps to select them."
-      : picked.length === 1 ? "Step " + picked[0] + " selected."
-        : plural(picked.length, "step", "steps") + " selected."));
-    pick.appendChild(makeButton("All", "lb-btn lb-pick-all", function () {
-      var all = [];
-      for (var each = 1; each <= slots; each += 1) { all.push(each); }
-      setPicked(row, phase, all);
-    }, "Select every step"));
-    pick.appendChild(makeButton("None", "lb-btn lb-pick-none", function () {
-      setPicked(row, phase, []);
-    }, "Select no step"));
+    pick.appendChild(span("lb-steps-picked", picked.length ? "Step " + picked[0] + " selected."
+      : dragging ? "Drag a step up or down to set it." : "Tap a step to select it."));
+    pick.appendChild(barModeSwitch());
+    if (dragging) { pick.appendChild(pullControl()); }
     box.appendChild(pick);
 
     var valuesOf = function (next, nextSchedule) {
@@ -2326,7 +2328,7 @@
     var range = rangeNote();
     var weight = buildWeightLine({
       value: current.length ? current[0] : 0,
-      label: label + (picked.length === 1 ? " step " + picked[0] : " selected steps"),
+      label: label + (picked.length ? " step " + picked[0] : " selected step"),
       commit: function (value) {
         commitSteps(row, phase, picked, value);
         range.paint([value]);
@@ -2407,77 +2409,118 @@
     bar.setAttribute("aria-label", "Step " + bar.dataset.step + ", " + text);
   }
 
-  /* Tap a bar to select or unselect it; drag across bars to do the same to
-     each one passed. A finger that moves up or down is scrolling the page,
-     not selecting, so a touch waits to see which it is. The keyboard
-     toggles one bar at a time. */
-  function wireBarPicking(strip, row, phase, picked) {
-    var chosen = picked.slice();
-    var mark = function (bar, on) {
-      var step = Number(bar.dataset.step);
-      var at = chosen.indexOf(step);
-      if (on && at < 0) { chosen.push(step); }
-      if (!on && at >= 0) { chosen.splice(at, 1); }
-      bar.classList.toggle("lb-bar-on", on);
-      bar.setAttribute("aria-pressed", on ? "true" : "false");
-    };
-    strip.addEventListener("pointerdown", function (event) {
-      var first = event.target.closest(".lb-bar");
-      if (!first || event.button > 0) { return; }
-      var touch = event.pointerType === "touch";
-      var on = chosen.indexOf(Number(first.dataset.step)) < 0;
-      var startX = event.clientX;
-      var seen = {};
-      var started = false;
-      var begin = function () {
-        if (started) { return; }
-        started = true;
-        seen[first.dataset.step] = true;
-        mark(first, on);
-      };
-      if (!touch) {
-        event.preventDefault();
-        begin();
-      }
-      S.dragging = true;
-      try { strip.setPointerCapture(event.pointerId); } catch (error) { /* not every pointer can be */ }
-      var move = function (moved) {
-        if (!started) {
-          if (Math.abs(moved.clientX - startX) < 6) { return; }
-          begin();
+  /* How the bars answer a pointer, in every editor: in Tap a tap selects a
+     step and the page scrolls over the bars as anywhere else; in Drag a bar
+     dragged up or down is set as it goes, and the other steps follow it by
+     the pull -- 0 none of them, 1 every one by as much, and in between the
+     nearer a step, the more. Kept in this browser for its next visits. */
+  var BARS_KEY = "lb-bar-drag";
+
+  function barPrefs() {
+    if (!S.barPrefs) {
+      S.barPrefs = { mode: "tap", pull: 0.5 };
+      try {
+        var saved = JSON.parse(window.localStorage.getItem(BARS_KEY) || "null");
+        if (saved && (saved.mode === "tap" || saved.mode === "drag")) { S.barPrefs.mode = saved.mode; }
+        if (saved && saved.pull !== undefined && isFinite(Number(saved.pull))) {
+          S.barPrefs.pull = Math.max(0, Math.min(1, Number(saved.pull)));
         }
-        var under = document.elementFromPoint(moved.clientX, moved.clientY);
-        var bar = under && under.closest ? under.closest(".lb-bar") : null;
-        if (bar && strip.contains(bar) && !seen[bar.dataset.step]) {
-          seen[bar.dataset.step] = true;
-          mark(bar, on);
-        }
-      };
-      var finish = function (meant) {
-        strip.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", cancel);
-        S.dragging = false;
-        if (meant) {
-          begin();
-          setPicked(row, phase, chosen);
-        } else {
-          // The page took the gesture to scroll: nothing was meant.
-          setPicked(row, phase, picked);
-        }
-      };
-      var up = function () { finish(true); };
-      var cancel = function () { finish(started && !touch); };
-      strip.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", cancel);
+      } catch (error) { /* nothing saved, or storage is off */ }
+    }
+    return S.barPrefs;
+  }
+
+  function saveBarPrefs() {
+    try { window.localStorage.setItem(BARS_KEY, JSON.stringify(S.barPrefs)); } catch (error) { /* this visit only */ }
+  }
+
+  function barModeSwitch() {
+    var prefs = barPrefs();
+    var seg = document.createElement("div");
+    seg.className = "lb-seg lb-seg-sm lb-bar-mode";
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", "The bars: tap to select a step, or drag to set it");
+    [["tap", "Tap", "Tap a step to select it, then set it below. The page scrolls over the bars as usual."],
+     ["drag", "Drag", "Drag a step up or down to set it; the other steps follow it by Others follow."]
+    ].forEach(function (option) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "radio");
+      button.className = "lb-bar-mode-" + option[0];
+      button.setAttribute("aria-checked", prefs.mode === option[0] ? "true" : "false");
+      button.textContent = option[1];
+      button.title = option[2];
+      button.addEventListener("click", function () {
+        if (prefs.mode === option[0]) { return; }
+        prefs.mode = option[0];
+        saveBarPrefs();
+        renderRows(true);
+      });
+      seg.appendChild(button);
     });
-    strip.addEventListener("click", function (event) {
-      var bar = event.target.closest(".lb-bar");
-      if (!bar || event.detail !== 0) { return; }            // a pointer already did it
-      var step = bar.dataset.step;
-      mark(bar, chosen.indexOf(Number(step)) < 0);
-      setPicked(row, phase, chosen);
+    return seg;
+  }
+
+  /* How much the other steps follow a dragged one, 0-100%. */
+  function pullControl() {
+    var prefs = barPrefs();
+    var box = document.createElement("label");
+    box.className = "lb-pull";
+    box.title = "How much the other steps move with the one you drag. 0%: only that step. " +
+      "100%: every step, by as much. In between, the nearer a step, the more it follows: " +
+      "at 50% the next one moves half as far, the one after a quarter, and so on.";
+    box.appendChild(span("lb-pull-label", "Others follow"));
+    var input = document.createElement("input");
+    input.type = "range";
+    input.min = "0";
+    input.max = "100";
+    input.step = "5";
+    input.value = String(Math.round(prefs.pull * 100));
+    input.setAttribute("aria-label", "How much the other steps follow a dragged one, in percent");
+    box.appendChild(input);
+    box.appendChild(span("lb-pull-value", input.value + "%"));
+    input.addEventListener("input", function () {
+      prefs.pull = Number(input.value) / 100;
+      saveBarPrefs();
+      // Every editor on the page says the same.
+      document.querySelectorAll("." + NS + " .lb-pull").forEach(function (other) {
+        other.querySelector("input").value = input.value;
+        other.querySelector(".lb-pull-value").textContent = input.value + "%";
+      });
+    });
+    return box;
+  }
+
+  /* Every step's value once step `at` (1-based) has moved by `delta` from
+     `start`, the one `d` steps away by delta * pull^d. A step that moves goes
+     on the 0.01 grid, and never further past the slider's 0..1 than it was. */
+  function pulledValues(start, at, delta, pull) {
+    var grid = function (value) { return Math.round(value * 100) / 100; };
+    return start.map(function (value, index) {
+      var distance = Math.abs(index + 1 - at);
+      var next = grid(value + delta * (distance ? Math.pow(pull, distance) : 1));
+      if (next === grid(value)) { return value; }
+      return Math.min(Math.max(S.sliderMax, value), Math.max(Math.min(S.sliderMin, value), next));
+    });
+  }
+
+  /* A tap selects that step and no other. In Drag, a bar dragged up or down
+     is set as it goes, the others following, and is the one selected after.
+     A tap without a drag changes nothing but the selection. The keyboard:
+     Left and Right select the step beside, Up and Down move the selected one
+     by 0.01 (Shift: 0.1) -- the others following as in a drag, in Drag. */
+  function wireBars(strip, row, phase, live) {
+    var select = function (step) {
+      strip.querySelectorAll(".lb-bar").forEach(function (bar) {
+        var on = Number(bar.dataset.step) === step;
+        bar.classList.toggle("lb-bar-on", on);
+        bar.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      // Said at once, not when the editor is next rebuilt.
+      var said = strip.parentNode && strip.parentNode.querySelector(".lb-steps-picked");
+      if (said) { said.textContent = "Step " + step + " selected."; }
+    };
+    var refocus = function (step) {
       // The rebuilt bar takes the focus back, so the keyboard can go on.
       editorRoots().some(function (root) {
         var again = root.querySelector('.lb-bars[data-key="' + cssEscape(stepsKey(row, phase)) +
@@ -2485,6 +2528,100 @@
         if (again) { again.focus(); }
         return !!again;
       });
+    };
+    var current = function () {
+      var now = rowById(row.id) || row;
+      var schedule = scheduleOf(now, phase);
+      var values = [];
+      strip.querySelectorAll(".lb-bar").forEach(function (bar) {
+        values.push(stepValue(now, phase, schedule, Number(bar.dataset.step)));
+      });
+      return { row: now, values: values };
+    };
+    // Move step `at` by `delta` from `base`, the others by the pull, and send
+    // every step this gesture has moved -- one that comes back to where it
+    // started included, as WanGP may have had it elsewhere meanwhile.
+    var move = function (base, at, delta, pull, touched) {
+      var next = pulledValues(base.values, at, delta, pull);
+      var changed = {};
+      next.forEach(function (value, index) {
+        if (value !== base.values[index] || touched[index + 1]) {
+          touched[index + 1] = true;
+          changed[index + 1] = value;
+        }
+      });
+      commitStepValues(base.row, phase, changed);
+      live(next[at - 1]);
+    };
+
+    strip.addEventListener("pointerdown", function (event) {
+      if (barPrefs().mode !== "drag" || event.button > 0) { return; }
+      var bar = event.target.closest(".lb-bar");
+      if (!bar || !strip.contains(bar)) { return; }
+      event.preventDefault();
+      var at = Number(bar.dataset.step);
+      select(at);
+      var base = current();
+      var pull = barPrefs().pull;
+      // A bar's height above its zero line is a strength of 1.
+      var unit = bar.querySelector(".lb-bar-up").getBoundingClientRect().height || 96;
+      var startY = event.clientY;
+      var anchor = null;
+      var touched = {};
+      S.dragging = true;
+      try { strip.setPointerCapture(event.pointerId); } catch (error) { /* not every pointer can be */ }
+      var onMove = function (moved) {
+        if (anchor === null) {
+          // A tap that wobbles is still a tap.
+          if (Math.abs(moved.clientY - startY) < 4) { return; }
+          anchor = moved.clientY;
+        }
+        move(base, at, (anchor - moved.clientY) / unit, pull, touched);
+      };
+      var finish = function () {
+        strip.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        S.dragging = false;
+        flushSync();
+        setPicked(row, phase, [at]);
+      };
+      strip.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+    });
+
+    strip.addEventListener("click", function (event) {
+      var bar = event.target.closest(".lb-bar");
+      if (!bar || !strip.contains(bar)) { return; }
+      // In Drag a pointer has done it already; a key press has not.
+      if (barPrefs().mode === "drag" && event.detail !== 0) { return; }
+      var step = Number(bar.dataset.step);
+      if (pickedSteps(row, phase, Infinity)[0] === step &&
+          pickedSteps(row, phase, Infinity).length === 1) { return; }
+      select(step);
+      setPicked(row, phase, [step]);
+      if (event.detail === 0) { refocus(step); }
+    });
+
+    strip.addEventListener("keydown", function (event) {
+      var bar = event.target.closest(".lb-bar");
+      if (!bar || !strip.contains(bar) || event.altKey || event.ctrlKey || event.metaKey) { return; }
+      var step = Number(bar.dataset.step);
+      var count = strip.querySelectorAll(".lb-bar").length;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        var beside = Math.max(1, Math.min(count, step + (event.key === "ArrowLeft" ? -1 : 1)));
+        setPicked(row, phase, [beside]);
+        refocus(beside);
+      } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        var size = (event.shiftKey ? 0.1 : S.nudgeStep) * (event.key === "ArrowUp" ? 1 : -1);
+        move(current(), step, size, barPrefs().mode === "drag" ? barPrefs().pull : 0, {});
+        flushSync();
+        setPicked(row, phase, [step]);
+        refocus(step);
+      }
     });
   }
 
@@ -2528,6 +2665,33 @@
         if (steps.indexOf(Number(bar.dataset.step)) >= 0) { paintBar(bar, value); }
       });
     });
+  }
+
+  /* Several steps, each a value of its own, in one write. What a drag has
+     made of the steps so far is merged into anything still waiting to go, so
+     a second drag before the first is sent loses nothing of it. */
+  function commitStepValues(row, phase, values) {
+    var steps = Object.keys(values);
+    if (!steps.length) { return; }
+    var index = stepsIndex(row, phase);
+    var key = "values#" + row.id + "#" + index;
+    var merged = {};
+    ((S.pendingValues[key] || {}).values || []).forEach(function (pair) { merged[pair[0]] = pair[1]; });
+    var selector = '.lb-bars[data-key="' + cssEscape(stepsKey(row, phase)) + '"] .lb-bar[data-step="';
+    steps.forEach(function (step) {
+      var number = Number(values[step]);
+      merged[step] = number;
+      S.localValues[stepKeyFor(row.id, index, step)] = number;
+      editorRoots().forEach(function (root) {
+        root.querySelectorAll(selector + step + '"]').forEach(function (bar) { paintBar(bar, number); });
+      });
+    });
+    delete S.pendingValues[key];
+    S.pendingValues[key] = {
+      type: "schedule_set_values", id: row.id, phase: phase,
+      values: Object.keys(merged).map(function (step) { return [Number(step), merged[step]]; })
+    };
+    scheduleSync();
   }
 
   /* A list too long for its steps is offered one way back to editable: one

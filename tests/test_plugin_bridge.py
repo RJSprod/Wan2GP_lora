@@ -1090,6 +1090,44 @@ class TestScheduleActions:
         ]
         assert first["gap_strength"] == 0
 
+    def test_a_drag_sets_several_steps_each_its_own_value_in_one_write(self, plugin, state):
+        start = "0.5,0.5,0.5,0.5;1.23 1;1"
+        _, mults, payload = sact(
+            plugin,
+            {"type": "schedule_set_values", "id": "a.safetensors", "phase": 0,
+             "values": [[2, 0.75], [3, 0.62], [1, 0.56]]},
+            state, self.LORAS, start, steps=4,
+        )
+        assert mults["value"].split()[0] == "0.56,0.75,0.62,0.5;1.23"
+        assert self._schedule(payload, "a.safetensors")["values"] == [0.56, 0.75, 0.62, 0.5]
+
+        # Pairs that are not a step and a strength are skipped, the rest apply;
+        # a step past the run changes nothing.
+        _, mults, _ = sact(
+            plugin,
+            {"type": "schedule_set_values", "id": "a.safetensors", "phase": 0,
+             "values": [[4, 0.1], ["x", 1], [2, "nan"], [3], [9, 1], [1, 99]]},
+            state, self.LORAS, mults["value"], steps=4,
+        )
+        assert mults["value"].split()[0] == "0.56,0.75,0.62,0.1;1.23"
+
+        # Nothing usable: no write at all.
+        _, mults, _ = sact(
+            plugin,
+            {"type": "schedule_set_values", "id": "a.safetensors", "phase": 0, "values": [["x", 1]]},
+            state, self.LORAS, "0.5,0.5,0.5,0.5;1.23 1;1", steps=4,
+        )
+        assert "value" not in mults
+
+    def test_values_on_a_phase_at_one_strength_are_refused(self, plugin, state):
+        _, mults, payload = sact(
+            plugin,
+            {"type": "schedule_set_values", "id": "a.safetensors", "phase": 0, "values": [[1, 0.3]]},
+            state, self.LORAS, "0.7;1.23 1;1", steps=4,
+        )
+        assert "value" not in mults
+        assert payload["status_warn"] is True
+
     def test_rendering_an_imported_schedule_never_rewrites_it(self, plugin, state):
         raw = "1.0,0.80,0.400;0.7,0.5"
         for _ in range(3):
