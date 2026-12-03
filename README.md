@@ -34,8 +34,10 @@ thumbnail browser and a real-time strength editor.
 - **One strength or per step.** Each phase runs at one strength or per step —
   one or the other. Per step is WanGP's comma multiplier (`1,0.8,0.4,0`) as a
   bar for every inference step, per phase — and on LTX-2 and MiniMax H3, per
-  pipeline stage: tap or drag across bars to select steps, then set them with
-  the same slider, number and `±` as one strength, any value from −10 to 10.
+  pipeline stage: tap a bar to select that step, then set it with the same
+  slider, number and `±` as one strength, any value from −10 to 10 — or switch
+  the bars to *Drag* and pull them up and down like an equaliser's, the other
+  steps following by as much as *Others follow* says.
   The open editor fits the width it has, phone included, and *Full screen*
   opens it in a sheet when you want the room. See
   [Step schedules](#step-schedules).
@@ -202,20 +204,31 @@ Each of the 8 steps runs at a value of its own. One strength goes back to 0.7.
  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔   zero
                                    █
  1    2    3    4    5    6    7   [8]
-Step 8 selected.                  [All] [None]
+Step 8 selected.                       [Tap|Drag]  Others follow --o-- 50%
 
 [−]  ------------ slider ------------  [−2]  [+]
 −2 is outside the slider's 0–1: the number is what applies.
 ```
 
-- **Tap a bar to select it**, tap again to let it go, or drag across bars to
-  select every one you pass; *All* and *None* do the rest. With a keyboard, Tab
-  to a bar and press Space. A sideways drag selects; a finger moving up or down
-  scrolls the page as it would anywhere else.
-- **The selected steps share one control** — the same slider, number field and
-  `−`/`+` one strength has. The slider and a typed number set every selected
-  step to that value; `−`/`+` move each one by 0.01 from its own. Steps that
-  disagree show `mixed` in the field until you set them.
+- **Tap a bar to select it** — that step and no other: tapping another moves
+  the selection there. The selected step is set with the same slider, number
+  field and `−`/`+` one strength has. In *Tap* (the bars' default) a finger
+  moving over the bars scrolls the page as it would anywhere else.
+- **Drag sets the bars directly.** Switch the bars to *Drag* and pull a bar up
+  or down: it follows the pointer, live, and the field below says its value as
+  it goes. **Others follow** is how much the other steps move with it — at 0%
+  only that step moves; at 100% every step moves by as much, shifting the
+  whole run; in between the nearer a step the more it follows (at 50% the next
+  step moves half as far, the one after a quarter, and so on), so a drag
+  bends the run into a smooth hump or dip instead of a spike. A drag never
+  pushes a step past the slider's 0–1 (one already outside stays where it is
+  until you type another value), moves on a 0.01 grid, and is sent to WanGP as
+  one change. A tap without a drag only selects. On a phone, *Drag* keeps the
+  page still under your finger on the bars. *Tap* or *Drag* and the weight are
+  remembered in this browser.
+- **With a keyboard**, Tab to a bar: Space selects it, Left and Right select
+  the step beside, Up and Down move the selected step by 0.01 (Shift: 0.1) —
+  in *Drag*, with the others following as they would a drag.
 - **The bars are 0 to 1, the values are not.** Type any strength WanGP takes,
   `−10` to `10`: a bar past 1 tops out with a cap, a negative one hangs under
   the zero line (capped past −1), and the line under the control says when a

@@ -570,8 +570,13 @@ def step_values(schedule: PhaseSchedule) -> list[float]:
 
 
 def set_steps(schedule: PhaseSchedule, steps, value: float) -> None:
-    """Give ``steps`` (1-based, inside the run) ``value``, leave the rest of
-    the run as it was, and draw the regions again from the result.
+    """Give ``steps`` (1-based, inside the run) ``value``; see set_step_values."""
+    set_step_values(schedule, {step: value for step in steps})
+
+
+def set_step_values(schedule: PhaseSchedule, values_by_step) -> None:
+    """Give each step (1-based, inside the run) its own value, leave the rest
+    of the run as it was, and draw the regions again from the result.
 
     The bars a phase is edited with are its steps, and the regions are what
     they add up to: each run of equal non-zero values is one region and a zero
@@ -582,7 +587,7 @@ def set_steps(schedule: PhaseSchedule, steps, value: float) -> None:
     """
     slots = held_slots(schedule.slots)
     values = compile_window(schedule, slots)
-    for step in steps:
+    for step, value in dict(values_by_step).items():
         index = int(step) - 1
         if 0 <= index < slots:
             values[index] = float(value)

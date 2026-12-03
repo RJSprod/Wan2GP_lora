@@ -282,9 +282,10 @@ def _chromium():
     root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
     if root and os.path.isdir(root):
         for entry in sorted(os.listdir(root)):
-            path = os.path.join(root, entry, "chrome-linux", "chrome")
-            if entry.startswith("chromium-") and os.path.exists(path):
-                return path
+            for folder in ("chrome-linux", "chrome-linux64"):
+                path = os.path.join(root, entry, folder, "chrome")
+                if entry.startswith("chromium-") and os.path.exists(path):
+                    return path
     return ""
 
 
@@ -452,13 +453,44 @@ def set_kind(page, row, steps):
         settle(page, 900)
 
 
-def pick(page, row, *steps):
-    """Select exactly ``steps`` (1-based), a tap on each bar."""
-    row.locator("button.lb-pick-none").click()
+def pick(page, row, step):
+    """Select ``step`` (1-based), and so no other: a tap on its bar."""
+    row.locator(f'.lb-bar[data-step="{step}"]').click()
     settle(page, 150)
-    for step in steps:
-        row.locator(f'.lb-bar[data-step="{step}"]').click()
-        settle(page, 150)
+
+
+def bar_mode(page, row, mode):
+    """Tap or Drag, for every editor."""
+    row.locator(f"button.lb-bar-mode-{mode}").first.click()
+    settle(page, 200)
+
+
+def set_pull(page, row, percent):
+    """How much the other steps follow a dragged one."""
+    row.locator(".lb-pull input[type=range]").first.evaluate(
+        "(input, v) => { input.value = String(v); input.dispatchEvent(new Event('input', {bubbles: true})); }",
+        percent,
+    )
+
+
+def drag_bar(page, row, step, pixels):
+    """Hold a bar and drag it up (positive) or down by ``pixels``, in small
+    moves; the caller lets go."""
+    row.locator(".lb-bars").scroll_into_view_if_needed()
+    box = row.locator(f'.lb-bar[data-step="{step}"]').bounding_box()
+    x, y = round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2)
+    pixels = round(pixels)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    # Past the few pixels a tap may wobble, in one move: the drag counts from there.
+    lift = -5 if pixels >= 0 else 5
+    page.mouse.move(x, y + lift)
+    page.mouse.move(x, y + lift - pixels, steps=12)
+
+
+def unit(row, step=1):
+    """How many pixels a strength of 1 is on a bar."""
+    return row.locator(f'.lb-bar[data-step="{step}"] .lb-bar-up').bounding_box()["height"]
 
 
 def type_value(page, row, value, ms=1300):
@@ -615,62 +647,142 @@ class TestPanelInTheBrowser:
         assert picked(row) == []
         assert row.locator(".lb-weight-steps input[type=range]").is_disabled()
 
-    def test_tapping_bars_selects_steps_and_one_value_sets_them_all(self, panel):
+    def test_a_tap_selects_that_step_and_no_other(self, panel):
         page, _, _ = panel
         row = page.locator('.lb-row[data-id="lora_02.safetensors"]')
         token = native(page).split()[1]
         before, hidden = token.split(";")[0].split(","), token.split(";")[1]
+        assert row.locator("button.lb-bar-mode-tap").get_attribute("aria-checked") == "true"
+        assert row.locator(".lb-pull").count() == 0
+        assert row.locator(".lb-steps-picked").inner_text() == "Tap a step to select it."
 
-        pick(page, row, 3, 4)
-        assert picked(row) == ["3", "4"]
-        assert row.locator(".lb-steps-picked").inner_text() == "2 steps selected."
-        # A second tap unselects.
-        row.locator('.lb-bar[data-step="4"]').click()
-        settle(page, 200)
-        assert row.locator(".lb-steps-picked").inner_text() == "Step 3 selected."
-        row.locator('.lb-bar[data-step="4"]').click()
-        settle(page, 200)
+        pick(page, row, 3)
+        assert picked(row) == ["3"]
+        # Another tap moves the selection: the step before is let go.
+        pick(page, row, 4)
+        assert picked(row) == ["4"]
+        assert row.locator(".lb-steps-picked").inner_text() == "Step 4 selected."
+        # Tapping it again keeps it.
+        pick(page, row, 4)
+        assert picked(row) == ["4"]
+        # Nothing else is offered for picking several.
+        assert row.locator("button.lb-pick-all, button.lb-pick-none").count() == 0
 
         type_value(page, row, 0.33)
         token = native(page).split()[1]
         after = token.split(";")[0].split(",")
-        assert after[2:4] == ["0.33", "0.33"]
-        assert after[:2] + after[4:] == before[:2] + before[4:]
+        assert after[3] == "0.33"
+        assert after[:3] + after[4:] == before[:3] + before[4:]
         # The phase this guidance mode hides is untouched.
         assert token.split(";")[1] == hidden
-        assert bar_values(row)[2:4] == ["0.33", "0.33"]
+        assert bar_values(row)[3] == "0.33"
+        assert row.locator(".lb-weight-steps input.lb-number").input_value() == "0.33"
 
-    def test_dragging_across_bars_selects_each_one_passed(self, panel):
+    def test_a_sideways_drag_in_tap_selects_no_more_than_one(self, panel):
         page, _, _ = panel
         row = page.locator('.lb-row[data-id="lora_02.safetensors"]')
-        row.locator("button.lb-pick-none").click()
-        settle(page, 200)
+        before = native(page)
         row.locator(".lb-bars").scroll_into_view_if_needed()
         first = row.locator('.lb-bar[data-step="5"]').bounding_box()
         last = row.locator('.lb-bar[data-step="9"]').bounding_box()
         page.mouse.move(first["x"] + first["width"] / 2, first["y"] + first["height"] / 2)
         page.mouse.down()
         page.mouse.move(last["x"] + last["width"] / 2, last["y"] + last["height"] / 2, steps=12)
-        # Each bar passed lights up under the pointer, before anything is sent.
-        assert row.locator(".lb-bar-on").count() == 5
         page.mouse.up()
         settle(page, 300)
-        assert picked(row) == ["5", "6", "7", "8", "9"]
-        # The steps disagree, so the field says so rather than show one of them.
-        number = row.locator(".lb-weight-steps input.lb-number")
-        assert number.input_value() == ""
-        assert number.get_attribute("placeholder") == "mixed"
+        assert len(picked(row)) <= 1
+        assert native(page) == before
 
-    def test_minus_and_plus_move_each_step_from_its_own_value(self, panel):
+    def test_minus_and_plus_move_the_selected_step(self, panel):
         page, _, _ = panel
         row = page.locator('.lb-row[data-id="lora_02.safetensors"]')
-        assert picked(row) == ["5", "6", "7", "8", "9"]
+        pick(page, row, 6)
         before = native(page).split()[1].split(";")[0].split(",")
         row.locator(".lb-weight-steps button.lb-down").click()
         settle(page, 1300)
         after = native(page).split()[1].split(";")[0].split(",")
-        assert after[4:9] == ["%g" % round(float(value) - 0.01, 4) for value in before[4:9]]
-        assert after[:4] + after[9:] == before[:4] + before[9:]
+        assert after[5] == "%g" % round(float(before[5]) - 0.01, 4)
+        assert after[:5] + after[6:] == before[:5] + before[6:]
+
+    def test_drag_sets_a_step_live_and_alone_at_0_percent(self, panel):
+        page, _, problems = panel
+        row = page.locator('.lb-row[data-id="lora_02.safetensors"]')
+        set_token(page, 1, ",".join(["0.5"] * STEPS) + ";" + native(page).split()[1].split(";")[1])
+        try:
+            bar_mode(page, row, "drag")
+            assert row.locator("button.lb-bar-mode-drag").get_attribute("aria-checked") == "true"
+            assert "Drag a step up or down" in row.locator(".lb-bars").get_attribute("aria-label")
+            set_pull(page, row, 0)
+            assert row.locator(".lb-pull-value").inner_text() == "0%"
+
+            drag_bar(page, row, 10, unit(row, 10) * 0.25)
+            # Live: the bar and the field follow the pointer before it lets go.
+            live = bar_values(row)
+            assert live[9] == "0.75"
+            assert row.locator(".lb-weight-steps input.lb-number").input_value() == "0.75"
+            assert row.locator(".lb-steps-picked").inner_text() == "Step 10 selected."
+            page.mouse.up()
+            settle(page, 1300)
+            values = native(page).split()[1].split(";")[0].split(",")
+            assert values[9] == "0.75"
+            assert values[:9] + values[10:] == ["0.5"] * (STEPS - 1)
+            assert picked(row) == ["10"]
+            assert row.locator(".lb-steps-picked").inner_text() == "Step 10 selected."
+            assert problems == []
+        finally:
+            bar_mode(page, row, "tap")
+
+    def test_drag_pulls_the_other_steps_by_the_weight(self, panel):
+        page, _, problems = panel
+        row = page.locator('.lb-row[data-id="lora_02.safetensors"]')
+        set_token(page, 1, ",".join(["0.2"] * STEPS) + ";" + native(page).split()[1].split(";")[1])
+        try:
+            bar_mode(page, row, "drag")
+            set_pull(page, row, 50)
+            drag_bar(page, row, 10, unit(row, 10) * 0.4)
+            page.mouse.up()
+            settle(page, 1300)
+            values = [float(v) for v in native(page).split()[1].split(";")[0].split(",")]
+            # The step dragged by 0.4, the next ones by half as much each time.
+            assert values[9] == pytest.approx(0.6, abs=0.011)
+            assert values[8] == values[10] == pytest.approx(0.4, abs=0.011)
+            assert values[7] == values[11] == pytest.approx(0.3, abs=0.011)
+            assert values[6] == values[12] == pytest.approx(0.25, abs=0.011)
+            # Far away, nothing.
+            assert values[0] == values[-1] == 0.2
+
+            # 100%: every step by as much -- and never past the slider's 1.
+            set_pull(page, row, 100)
+            drag_bar(page, row, 1, unit(row, 1) * 0.6)
+            page.mouse.up()
+            settle(page, 1300)
+            moved = [float(v) for v in native(page).split()[1].split(";")[0].split(",")]
+            assert moved[0] == pytest.approx(0.8, abs=0.011)
+            assert moved[-1] == pytest.approx(0.8, abs=0.011)
+            assert moved[9] == 1
+            assert max(moved) == 1
+            # The weight is kept for the next visit.
+            assert page.evaluate("JSON.parse(localStorage.getItem('lb-bar-drag')).pull") == 1
+            assert problems == []
+        finally:
+            set_pull(page, row, 50)
+            bar_mode(page, row, "tap")
+
+    def test_a_tap_in_drag_selects_and_changes_nothing(self, panel):
+        page, _, _ = panel
+        row = page.locator('.lb-row[data-id="lora_02.safetensors"]')
+        try:
+            bar_mode(page, row, "drag")
+            before = native(page)
+            row.locator('.lb-bar[data-step="7"]').click()
+            settle(page, 800)
+            assert picked(row) == ["7"]
+            assert native(page) == before
+            # The page does not scroll under a finger on the bars here.
+            assert row.locator(".lb-bars").evaluate("s => getComputedStyle(s).touchAction") == "none"
+        finally:
+            bar_mode(page, row, "tap")
+        assert row.locator(".lb-bars").evaluate("s => getComputedStyle(s).touchAction") != "none"
 
     def test_a_step_takes_a_value_the_slider_cannot_show(self, panel):
         page, _, _ = panel
@@ -756,8 +868,6 @@ class TestPanelInTheBrowser:
             assert sheet.locator(".lb-toolbar-row button").all_inner_texts() == ["Inspect", "Remove"]
 
             # It is live: an edit here reaches WanGP like any other.
-            sheet.locator("button.lb-pick-none").click()
-            settle(page, 200)
             sheet.locator('.lb-bar[data-step="2"]').click()
             settle(page, 200)
             number = sheet.locator(".lb-weight-steps input.lb-number")
@@ -844,8 +954,6 @@ class TestPanelInTheBrowser:
     def test_the_keyboard_selects_one_step_at_a_time(self, panel):
         page, _, _ = panel
         row = page.locator('.lb-row[data-id="lora_01.safetensors"]')
-        row.locator("button.lb-pick-none").click()
-        settle(page, 200)
         row.locator('.lb-bar[data-step="8"]').focus()
         page.keyboard.press("Space")
         settle(page, 300)
@@ -855,16 +963,27 @@ class TestPanelInTheBrowser:
         page.keyboard.press("Tab")
         page.keyboard.press("Enter")
         settle(page, 300)
-        assert picked(row) == ["8", "9"]
+        assert picked(row) == ["9"]
+        assert row.locator('.lb-bar[data-step="8"]').get_attribute("aria-pressed") == "false"
         assert row.locator('.lb-bar[data-step="9"]').get_attribute("aria-pressed") == "true"
 
-        row.locator("button.lb-pick-all").click()
-        settle(page, 200)
-        assert len(picked(row)) == STEPS
-        assert row.locator(".lb-steps-picked").inner_text() == f"{STEPS} steps selected."
-        row.locator("button.lb-pick-none").click()
-        settle(page, 200)
-        assert picked(row) == []
+        # Left and Right select the step beside; Up and Down set it.
+        page.keyboard.press("ArrowLeft")
+        settle(page, 300)
+        assert picked(row) == ["8"]
+        assert page.evaluate("document.activeElement.dataset.step") == "8"
+        type_value(page, row, 0.5)
+        before = native(page).split()[0].split(";")[0].split(",")
+        row.locator('.lb-bar[data-step="8"]').focus()
+        page.keyboard.press("ArrowDown")
+        settle(page, 300)
+        page.keyboard.press("Shift+ArrowDown")
+        settle(page, 1300)
+        after = native(page).split()[0].split(";")[0].split(",")
+        assert after[7] == "0.39"
+        # In Tap the others stay where they are.
+        assert after[:7] + after[8:] == before[:7] + before[8:]
+        assert page.evaluate("document.activeElement.dataset.step") == "8"
 
     def test_a_gradio_remount_rebuilds_the_panel(self, panel):
         """Gradio can wipe the HTML host; the panel must come back by itself."""
@@ -941,10 +1060,10 @@ class TestPanelInTheBrowser:
         page, _, _ = panel
         row = page.locator('.lb-row[data-id="lora_01.safetensors"]')
         assert per_step(row)
-        pick(page, row, 10, 11, 12)
+        pick(page, row, 10)
         type_value(page, row, 0.9)
         drawn = native(page).split()[0]
-        assert drawn.split(";")[0].split(",")[9:12] == ["0.9"] * 3
+        assert drawn.split(";")[0].split(",")[9] == "0.9"
 
         try:
             set_guidance(page, 2)
@@ -1030,8 +1149,9 @@ class TestLtxInTheBrowser:
         assert bars(row).count() == 3
 
         # The refinement's first two steps off, in the token's second part.
-        pick(page, row, 1, 2)
-        type_value(page, row, 0)
+        for step in (1, 2):
+            pick(page, row, step)
+            type_value(page, row, 0)
         assert native(page).split()[0] == "1;0,0,1"
         assert problems == []
 

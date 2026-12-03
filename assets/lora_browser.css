@@ -1717,8 +1717,11 @@
   gap: 4px;
   user-select: none;
   -webkit-user-select: none;
-  touch-action: pan-y;   /* a sideways drag selects; up and down still scroll */
+  touch-action: manipulation;   /* Tap: a tap selects, a swipe scrolls the page */
 }
+/* Drag: a finger on the bars sets them, so the page does not scroll there. */
+.__NS__ .lb-bars.lb-bars-drag { touch-action: none; }
+.__NS__ .lb-bars-drag button.lb-bar { cursor: ns-resize; }
 .__NS__ button.lb-bar {
   /* Each bar knows its own width, so its number can fit it. */
   container-type: inline-size;
@@ -1792,6 +1795,20 @@
 .__NS__ .lb-steps-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .__NS__ .lb-steps-picked { flex: 1 1 0; min-width: 7em; color: var(--lb-muted); font-size: 12px; }
 .__NS__ .lb-steps-pick button.lb-btn { min-height: 38px; padding: 4px 16px; }
+.__NS__ .lb-bar-mode { flex: 0 0 auto; }
+.__NS__ .lb-bar-mode button[aria-checked="true"] {
+  background: color-mix(in srgb, var(--color-accent, currentColor) 22%, var(--lb-raised));
+}
+.__NS__ .lb-pull {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lb-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.__NS__ .lb-pull input[type="range"] { width: 110px; margin: 0; accent-color: var(--color-accent, currentColor); }
+.__NS__ .lb-pull-value { min-width: 2.6em; color: var(--body-text-color); font-variant-numeric: tabular-nums; }
 .__NS__ .lb-steps .lb-kept {
   align-self: flex-start;
   padding: 0 8px;

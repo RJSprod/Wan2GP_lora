@@ -1700,6 +1700,9 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                     stack, lora_id, phase, action.get("steps") or [], action.get("value"), *args
                 )
 
+            if kind == "schedule_set_values":
+                return up.schedule_set_values(stack, lora_id, phase, action.get("values") or [], *args)
+
             if kind == "schedule_fill_stage_2":
                 # Described before it writes: afterwards stage 2 is drawn, and
                 # there is nothing left on offer to describe.

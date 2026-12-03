@@ -502,6 +502,14 @@ def test_setting_steps_redraws_the_regions_from_the_values():
     assert sch.step_values(schedule) == [0.7, 0.7, 0, 0, 0.7, 0.7, 0.7, -2.0]
 
 
+def test_each_step_can_take_a_value_of_its_own_at_once():
+    schedule = sch.PhaseSchedule(base=0.5, slots=6)
+    sch.uniform(schedule)
+    sch.set_step_values(schedule, {3: 0.8, 4: 0.65, 5: 0, 9: 1})
+    assert sch.step_values(schedule) == [0.5, 0.5, 0.8, 0.65, 0, 0.5]
+    assert spans(schedule) == [(1, 2), (3, 3), (4, 4), (6, 6)]
+
+
 def test_every_step_at_zero_is_still_a_schedule():
     schedule = sch.PhaseSchedule(base=0.7, slots=4)
     sch.uniform(schedule)

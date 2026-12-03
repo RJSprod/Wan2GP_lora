@@ -2145,6 +2145,42 @@ def schedule_set_steps(
     return _commit(stack, lora_id, target, phases, memory)
 
 
+def schedule_set_values(
+    stack: "Stack",
+    lora_id: str,
+    phase: Any,
+    values: Any,
+    phases: PhaseConfig,
+    memory: dict[str, list[float]],
+    schedules: dict[tuple[str, int], sch.PhaseSchedule],
+    context: ScheduleContext | None = None,
+) -> bool:
+    """Give several steps of a phase that runs per step a value each, in one
+    write: what dragging a bar with the others following it sends.
+
+    ``values`` is ``[[step, value], ...]`` with 1-based steps; a pair that is
+    not a step and a number is skipped, the rest still apply.
+    """
+    target = _resolve(stack, lora_id, phase, phases, memory, schedules, context, create=False)
+    if not target.schedule.regions:
+        raise sch.ScheduleError("This phase runs at one strength - switch it to Per step first.")
+    wanted: dict[int, float] = {}
+    for pair in values if isinstance(values, (list, tuple)) else []:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        try:
+            step = int(pair[0])
+        except (TypeError, ValueError):
+            continue
+        number = sanitize_value(pair[1], None)
+        if number is not None:
+            wanted[step] = number
+    if not wanted:
+        return False
+    sch.set_step_values(target.schedule, wanted)
+    return _commit(stack, lora_id, target, phases, memory)
+
+
 def schedule_set_kind(
     stack: "Stack",
     lora_id: str,
