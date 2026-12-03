@@ -266,6 +266,9 @@ class LoraBrowserPlugin(WAN2GPPlugin):
             # through the triggers its own "Load Settings" and "Load Queue" use.
             "queue_accordion", "queue_html", "load_queue_trigger", "refresh_form_trigger",
             "model_choice_target", "tab_id",
+            # "Queue with current setup": WanGP's own step that saves its form
+            # into the session, as "Add to queue" runs it first.
+            "set_save_form_event",
         ):
             self.request_component(component)
 
@@ -273,7 +276,7 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         # read below goes through getattr with a fallback.
         for name in ("get_lora_dir", "get_model_def", "get_state_model_type", "refresh_lora_list", "server_config_filename",
                      "load_settings_from_file", "_save_queue_to_zip", "get_gen_info", "ATTACHMENT_KEYS", "lock",
-                     "get_model_name", "server_config"):
+                     "get_model_name", "server_config", "get_model_settings"):
             self.request_global(name)
 
     def post_ui_setup(self, components: dict) -> dict:
@@ -723,6 +726,9 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         loader = getattr(self, "load_settings_from_file", None)
         can_load = callable(loader) and refresh_trigger is not None and model_target is not None
         can_queue = load_trigger is not None
+        save_form = components.get("set_save_form_event")
+        # A list, so the wiring below can switch it off for the view.
+        setup = [can_queue and callable(save_form)]
 
         key = getattr(state, "_id", id(state))
         ns = f"wgp-queue-history-{key}"
@@ -731,24 +737,29 @@ class LoraBrowserPlugin(WAN2GPPlugin):
             "__LIST_ID__": f"lbh_list_{key}",
             "__ACTION_ID__": f"lbh_action_{key}",
             "__ACTION_BTN__": f"lbh_action_btn_{key}",
+            "__SETUP_BTN__": f"lbh_setup_btn_{key}",
         }
         style = f"<style>{self._history_css(ids['__LIST_ID__'])}</style>"
         script = _read_asset("queue_history.js")
         for placeholder, value in ids.items():
             script = script.replace(placeholder, value)
 
-        def view(state_value, live=False):
+        def view(state_value, live=False, drawn=None):
             history = self._history
             if history is None:
                 return ""
             gen = self._watch_gen(state_value)
             if gen is not None:
                 self._observe(gen)
+            if drawn is not None and drawn == str(history.revision):
+                # The page's refresh, with nothing new since it last drew.
+                return gr.update()
             entries = history.entries()
             thumbs = {entry["uid"]: history.thumb_uri(entry) for entry in entries}
             # The style travels with the table: a block of its own would
             # leave a gap in the accordion.
-            return style + qh.render(entries, ns, thumbs, can_load, can_queue, live, self._queue_scheme())
+            return style + qh.render(entries, ns, thumbs, can_load, can_queue, live, self._queue_scheme(),
+                                     can_setup=setup[0], revision=history.revision)
 
         def show(state_value):
             return view(state_value)
@@ -758,7 +769,14 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                 action_json, state_value, loader if can_load else None, can_queue)
             if note:
                 (gr.Warning if warn else gr.Info)(note)
-            outputs = [view(state_value, live)]
+            try:
+                asked = json.loads(action_json or "{}")
+            except ValueError:
+                asked = {}
+            drawn = None
+            if isinstance(asked, dict) and asked.get("action") == "refresh" and asked.get("rev") not in (None, ""):
+                drawn = str(asked.get("rev"))
+            outputs = [view(state_value, live, drawn)]
             if can_load:
                 outputs += [form, model]
             if can_queue:
@@ -773,6 +791,7 @@ class LoraBrowserPlugin(WAN2GPPlugin):
             with gr.Row(visible=False):
                 action_box = gr.Text(elem_id=ids["__ACTION_ID__"], value="")
                 action_btn = gr.Button(elem_id=ids["__ACTION_BTN__"])
+                setup_btn = gr.Button(elem_id=ids["__SETUP_BTN__"])
             with gr.Row():
                 clear_btn = gr.Button("Clear History", size="sm", variant="stop")
 
@@ -790,9 +809,44 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         if can_queue:
             outputs.append(load_trigger)
         action_btn.click(fn=act, inputs=[action_box, state], outputs=outputs, show_progress="hidden")
+        if setup[0]:
+            try:
+                # WanGP saves its form into the session first, exactly as
+                # "Add to queue" does; then the task is built from it.
+                save_form(setup_btn.click).then(
+                    fn=act, inputs=[action_box, state], outputs=outputs, show_progress="hidden")
+            except Exception:
+                setup[0] = False
+                print("[LoRA Browser] Queue History: 'Queue with current setup' could not be wired; it is off.")
+                traceback.print_exc()
         print(f"[LoRA Browser] Queue History placed under the queue "
-              f"(load: {'on' if can_load else 'off'}, queue again: {'on' if can_queue else 'off'}).")
+              f"(load: {'on' if can_load else 'off'}, queue again: {'on' if can_queue else 'off'}, "
+              f"with current setup: {'on' if setup[0] else 'off'}).")
         return box
+
+    def _form_settings(self, state_value) -> tuple[str, dict]:
+        """The model and settings in WanGP's form, as WanGP's save-form step
+        has just put them in the session: what "Add to queue" would take."""
+        state = state_value if isinstance(state_value, dict) else {}
+        model_type = state.get("model_type")
+        getter = getattr(self, "get_state_model_type", None)
+        if callable(getter):
+            try:
+                model_type = getter(state)
+            except Exception:
+                pass
+        settings = None
+        reader = getattr(self, "get_model_settings", None)
+        if model_type and callable(reader):
+            try:
+                settings = reader(state, model_type)
+            except Exception:
+                settings = None
+        if settings is None and model_type:
+            settings = (state.get("all_settings") or {}).get(model_type)
+        if not model_type or not isinstance(settings, dict):
+            raise LookupError("WanGP's form could not be read. Refresh the page, then try again.")
+        return str(model_type), dict(settings)
 
     def _history_act(self, action_json, state_value, loader, can_queue) -> tuple:
         """One button in the list.  Returns ((message, is a warning, keep
@@ -831,11 +885,15 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                         pass
                 if isinstance(result, (tuple, list)) and len(result) >= 2:
                     form, model = result[0], result[1]
-            elif action == "requeue":
+            elif action in ("requeue", "requeue_setup"):
                 gen = self._gen_of(state_value)
                 if not can_queue or gen is None:
                     raise LookupError("This WanGP cannot take a task back into its queue from here.")
-                tasks = history.queue_again(uid, self._next_task_id(gen))
+                if action == "requeue":
+                    tasks = history.queue_again(uid, self._next_task_id(gen))
+                else:
+                    model_type, settings = self._form_settings(state_value)
+                    tasks = history.queue_with_setup(uid, self._next_task_id(gen), settings, model_type)
                 lock = self._wgp_lock()
                 if lock is not None:
                     lock.acquire()
@@ -850,7 +908,9 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                 # A new value makes WanGP's "Load Queue" read gen["inline_queue"].
                 queued = f"lora-browser-history-{time.time():.6f}"
                 prompt = str(tasks[0]["params"].get("prompt") or "")
-                note = f"Added to the queue again: '{prompt[:100]}'" if prompt else "Added to the queue again."
+                said = "Added to the queue again" if action == "requeue" else \
+                    "Added to the queue with your current setup"
+                note = f"{said}: '{prompt[:100]}'" if prompt else f"{said}."
                 live = True
         except LookupError as error:
             note, warn = str(error), True

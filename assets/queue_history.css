@@ -1,13 +1,111 @@
-/* Queue History is drawn as WanGP draws its queue (wgp.py generate_queue_html)
+/* Queue History is drawn in WanGP's queue table (wgp.py generate_queue_html)
    and styled by WanGP's own queue rules: the plugin reads them from WanGP's
    shared/gradio/ui_styles.css when it builds the page, aimed at the history.
    Below the marker is a copy of those rules from WanGP 20.40, used only when
-   that file cannot be read. Above it, the little the history adds. */
+   that file cannot be read. Above it, what the history adds: each task is two
+   lines, what it was and then buttons that say what they do -- the queue's
+   narrow icon columns squeeze their icons out of sight at some UI scales. */
 
 #__LIST__ .lbh-when {
     font-size: 0.8em;
     opacity: 0.75;
     white-space: nowrap;
+}
+
+/* The two lines of a task read as one: no line between them (Gradio draws
+   one round every row and cell of a table), one hover. */
+#__LIST__ tr.lbh-info { border-bottom-width: 0; }
+#__LIST__ tr.lbh-do { border-top-width: 0; }
+#__LIST__ tr.lbh-info td {
+    border-bottom-width: 0;
+    padding-bottom: calc(2px * var(--wangp-ui-scale, 1));
+}
+#__LIST__ tr.lbh-do td {
+    border-top-width: 0;
+    padding-top: 0;
+}
+#__LIST__ tbody.lbh-entry:hover td {
+    background-color: rgba(255, 255, 255, 0.6);
+}
+@media (prefers-color-scheme: dark) {
+#__LIST__ tbody.lbh-entry:hover td {
+        background-color: rgba(255, 255, 255, 0.1) !important;
+    }
+}
+
+#__LIST__ .lbh-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: calc(6px * var(--wangp-ui-scale, 1));
+}
+/* A narrow table cuts a heading short rather than run it into the next. */
+#__LIST__ th {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* The buttons stay together: where there is no room beside the details,
+   they go under them as one. */
+#__LIST__ .lbh-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: calc(6px * var(--wangp-ui-scale, 1));
+    margin-left: auto;
+}
+#__LIST__ .lbh-note {
+    flex: 1 1 10em;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.85em;
+    opacity: 0.75;
+}
+/* WanGP's small secondary buttons, in the table. */
+#__LIST__ button.lbh-btn {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    min-height: calc(30px * var(--wangp-ui-scale, 1));
+    margin: 0;
+    padding: 2px calc(10px * var(--wangp-ui-scale, 1));
+    border: 1px solid var(--border-color-primary, #4a5568);
+    border-radius: var(--radius-sm, 6px);
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--button-secondary-text-color, inherit);
+    font: inherit;
+    font-size: calc(13px * var(--wangp-ui-scale, 1));
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+}
+#__LIST__ button.lbh-btn:hover {
+    background: var(--button-secondary-background-fill-hover, var(--button-secondary-background-fill, transparent));
+    border-color: var(--color-accent, #4299e1);
+}
+#__LIST__ button.lbh-btn:focus-visible {
+    outline: 2px solid var(--color-accent, #4299e1);
+    outline-offset: 1px;
+}
+/* Nothing may squeeze an icon: it keeps its size whatever the cell. */
+#__LIST__ button.lbh-btn img {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    max-width: none;
+    margin: 0;
+}
+/* A pastel row's text is dark (WanGP's rule): its buttons are light. */
+#__LIST__ .pastel-row button.lbh-btn {
+    background: rgba(255, 255, 255, 0.65);
+    border-color: rgba(17, 24, 39, 0.3);
+    color: #111827;
+}
+#__LIST__ .pastel-row button.lbh-btn:hover {
+    background: rgba(255, 255, 255, 0.9);
 }
 
 /* --- WanGP 20.40 queue rules --- */

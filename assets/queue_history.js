@@ -8,6 +8,9 @@
   var LIST = "__LIST_ID__";
   var ACTION = "__ACTION_ID__";
   var BUTTON = "__ACTION_BTN__";
+  // "Queue with current setup" goes through its own button: WanGP saves its
+  // form first, so the plugin reads the settings as they are now.
+  var SETUP = "__SETUP_BTN__";
   var POLL_MS = 4000;
 
   if (typeof window.wgpQueueHistory !== "function") {
@@ -44,11 +47,13 @@
     return host ? host.querySelector(".lbh") : null;
   }
 
-  function send(action, value) {
+  function send(action, value, rev) {
     // The time makes every action a new value, so the same one twice runs twice.
-    if (setHidden(ACTION, JSON.stringify({ action: action, uid: value || "", t: Date.now() }))) {
+    var request = { action: action, uid: value || "", t: Date.now() };
+    if (rev !== undefined) { request.rev = rev; }
+    if (setHidden(ACTION, JSON.stringify(request))) {
       busy = true;
-      clickHidden(BUTTON);
+      clickHidden(action === "requeue_setup" ? SETUP : BUTTON);
       setTimeout(function () { busy = false; }, 1500);
     }
   }
@@ -61,11 +66,13 @@
     send(action, value);
   };
 
-  // While a task is queued or running and the list is on screen, read the
-  // queue again now and then, so Running turns into Done without a click.
+  // While the list is on screen, ask now and then whether anything changed:
+  // a task that started, ran or ended -- WanGP's queue table does not change
+  // while a single task runs, so its redraw cannot be relied on. The list's
+  // revision goes with the question, and an unchanged list is not sent again.
   setInterval(function () {
     var list = root();
     if (!list || busy || document.hidden || !list.offsetParent) { return; }
-    if (list.getAttribute("data-live") === "1") { send("refresh", ""); }
+    send("refresh", "", list.getAttribute("data-rev") || "");
   }, POLL_MS);
 })();

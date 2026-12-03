@@ -492,12 +492,42 @@ WHY IT TOOK FOUR ROUNDS
     table is styled only by "#queue_html_container ..." rules in
     shared/gradio/ui_styles.css; the history renders the same markup
     (generate_queue_html's table, classes pastel-row / alternating-grey-row,
-    prompt-cell, hover-image, action-button with icons/edit.svg and
-    icons/remove.svg) and re-aims those rules at its own element id
+    prompt-cell, hover-image) and re-aims those rules at its own element id
     (queue_history.queue_css). Row hue = (task id * 137.508 + 22241) % 360,
     as the queue's. Messages go through gr.Info / gr.Warning, as WanGP's do.
     A separate gr.HTML holding only <style> takes a gap in the column; send
     the style with the table instead.
+
+    Queue with current setup. generate_media_tab's locals include
+    set_save_form_event(trigger) -- WanGP hands it to plugin tabs too -- which
+    chains validate_wizard_prompt then save_inputs(target "state"): the form
+    lands in state["all_settings"][model_type] (get_model_settings(state,
+    model_type); model_type via get_state_model_type(state)), the same dict
+    "Add to queue" reads in process_prompt_and_add_tasks. So the button's
+    hidden trigger is passed through set_save_form_event(btn.click) and the
+    plugin's handler is .then()'d after it. The task's attachments
+    (ATTACHMENT_KEYS), prompt/alt_prompt and image/video/audio_prompt_type go
+    on that dict, model_type set, client_id "", and it goes in through
+    gen["inline_queue"]: _parse_task_manifest loads path attachments and
+    validate_task -> validate_settings checks it like a settings file (WanGP's
+    API submits the same shape).
+
+    WanGP's queue table renders "Queue is empty." while one task runs (it
+    shows queue[1:]), so queue_html.change does not fire when a lone task
+    starts or ends. The history polls every 4 s while visible with its
+    revision (QueueHistory.revision, +1 per _write); an unchanged revision
+    gets gr.update(), so idle polls send no table.
+
+    The queue's action columns are 4% wide each with 8px*scale padding a
+    side: at some widths/UI scales nothing is left for the 20px icon and it
+    vanishes (a user saw three empty columns). So the history does NOT copy
+    them: each task is a <tbody class="lbh-entry"> of two rows -- the info
+    row, then one colspan=5 cell with the details and labelled buttons
+    (button.lbh-btn, icon pinned at 18px with max-width: none). Gradio's
+    .prose borders every tr and td (1px, body text colour); the history
+    zeroes the borders between a task's two rows so they read as one. WanGP's
+    ".pastel-row td *" sets every text colour dark, so buttons on pastel rows
+    get a light background of their own.
 
 
 --------------------------------------------------------------------------------
