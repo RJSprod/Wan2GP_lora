@@ -1059,9 +1059,14 @@ variable always wins.
 WanGP's queue forgets a task once it has run, and a crash forgets the whole
 queue. **Queue History** is a second drop-down right under *Queue Management*,
 built the way WanGP builds that one — the same accordion, the same table and
-row colours (each task keeps its colour from the queue), the same icon buttons
-and small buttons under it — and it lists every task that entered the queue,
-from the form, *Load Queue* or WanGP's assistant, newest first:
+row colours (each task keeps its colour from the queue) and small buttons
+under it — and it lists every task that entered the queue, from the form,
+*Load Queue* or WanGP's assistant, newest first. Each task takes two lines:
+what it was (status, prompt, length, steps, picture), then its model,
+resolution and seed beside buttons that say what they do — **Load settings**,
+**Queue again**, **Remove**. They keep their size at any width or UI scale and
+go under the details when the column is narrow (the queue's own narrow icon
+columns can squeeze their icons out of sight).
 
 - **Written down before it runs.** The plugin looks at the queue every second
   and saves a new task straight away, so a crash, closing WanGP or a lost
@@ -1073,12 +1078,12 @@ from the form, *Load Queue* or WanGP's assistant, newest first:
   ran), *Failed* (WanGP reported an error) or *Lost*. Hover a row for the
   rest: model, resolution, LoRAs, seed, the files it made, any error. An edit
   made in the queue is kept: the history holds the task as it ran.
-- **Load** (the edit icon) puts the task's settings in the form, exactly as
+- **Load settings** puts the task's settings in the form, exactly as
   dropping a video or a settings file on WanGP does — switching model if it
   was another one — its images, videos and audio included.
-- **Queue again** (the round arrow) adds the task to the end of the queue as
+- **Queue again** adds the task to the end of the queue as
   it was, media and all, without touching the form.
-- **Remove** (the bin) forgets one task; **Clear History** every task no
+- **Remove** forgets one task; **Clear History** every task no
   longer queued, after asking. A task still in the queue stays.
 
 It is collapsed until you open it; a click on its title opens and closes it,

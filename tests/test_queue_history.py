@@ -452,7 +452,7 @@ def test_the_history_keeps_the_newest_50_and_shows_them_all(folder, gen):
     assert len(entries) == 50
     assert entries[0]["prompt"] == "task 55" and entries[-1]["prompt"] == "task 6"
     assert len(os.listdir(os.path.join(folder, qh.TASKS))) == 50
-    assert qh.render(entries, "ns").count("<tr class=") == 50
+    assert qh.render(entries, "ns").count('<tbody class="lbh-entry') == 50
 
 
 def test_a_bigger_history_from_before_is_cut_to_the_limit(folder, gen):
@@ -486,19 +486,36 @@ def test_an_empty_history_says_what_it_will_hold():
 
 
 def test_the_list_is_drawn_as_wangps_queue(history, gen):
-    """The same table WanGP's queue draws: its columns, row colours and
-    icon buttons, so WanGP's own queue rules style it."""
+    """The table WanGP's queue draws -- its columns and row colours, so WanGP's
+    own queue rules style it -- with each task on two lines: what it was,
+    then buttons that say what they do."""
     gen["queue"].append(make_task(4))
     history.observe(gen)
     gen["queue"].clear()
     history.observe(gen)
     html = qh.render(history.entries(), "ns")
     assert "<th" in html and ">Prompt</th>" in html and ">Length</th>" in html and ">Steps</th>" in html
-    assert 'class="pastel-row' in html and f"--item-hue: {qh.row_hue(4)};" in html
-    assert 'class="prompt-cell"' in html and 'class="action-button"' in html
-    assert qh.EDIT_ICON in html and qh.REMOVE_ICON in html
+    assert 'class="pastel-row lbh-info"' in html and 'class="pastel-row lbh-do"' in html
+    assert html.count(f"--item-hue: {qh.row_hue(4)};") == 2           # both lines, one colour
+    assert 'class="prompt-cell"' in html and 'colspan="5"' in html
+    for label in (">Load settings<", ">Queue again<", ">Remove<"):
+        assert label in html
+    assert qh.EDIT_ICON in html and qh.REMOVE_ICON in html and qh.REQUEUE_ICON in html
+    # No narrow icon column left to squeeze them.
+    assert "action-button" not in html and "width:4%" not in html
     grey = qh.render(history.entries(), "ns", scheme="grey")
-    assert "alternating-grey-row even-row" in grey and "pastel-row" not in grey
+    assert grey.count("alternating-grey-row even-row") == 2 and "pastel-row" not in grey
+
+
+def test_the_second_line_says_what_the_task_ran_on(history, gen):
+    task = make_task(5)
+    gen["queue"].append(task)
+    history.observe(gen)
+    gen["queue"].clear()
+    history.observe(gen)
+    entry = only(history)
+    html = qh.render(history.entries(), "ns")
+    assert f'<span class="lbh-note">{qh.html.escape(qh.details(entry))}</span>' in html
 
 
 def test_the_queue_rules_come_from_wangps_stylesheet():

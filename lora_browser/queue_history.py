@@ -873,11 +873,31 @@ def row_hue(task_id) -> int:
     return int((_int(task_id) * 137.508 + 22241) % 360)
 
 
-def _icon_button(ns: str, action: str, uid: str, title: str, icon: str) -> str:
+def _button(ns: str, action: str, uid: str, label: str, title: str, icon: str) -> str:
+    """A button that says what it does: WanGP's icon and a word or two."""
     esc = html.escape
-    face = f'<img src="{esc(icon)}" alt="" style="width: 20px; height: 20px;">'
-    return (f'<button onclick="wgpQueueHistory(\'{esc(ns)}\', \'{action}\', \'{esc(uid)}\')" '
-            f'class="action-button" title="{esc(title)}" aria-label="{esc(title)}">{face}</button>')
+    return (f'<button type="button" onclick="wgpQueueHistory(\'{esc(ns)}\', \'{action}\', \'{esc(uid)}\')" '
+            f'class="lbh-btn lbh-{action}" title="{esc(title)}">'
+            f'<img src="{esc(icon)}" alt="" aria-hidden="true"><span>{esc(label)}</span></button>')
+
+
+def details(entry: dict) -> str:
+    """Model, resolution, LoRAs and seed, on one line."""
+    items = [str(entry.get("model") or entry.get("model_type") or "")]
+    if entry.get("resolution"):
+        items.append(str(entry["resolution"]))
+    if entry.get("loras"):
+        items.append(f'{entry["loras"]} LoRA{"s" if entry["loras"] != 1 else ""}')
+    if entry.get("seed") not in (None, 0, -1):
+        items.append(f'seed {entry["seed"]}')
+    return " · ".join(item for item in items if item)
+
+
+def _unsaved(entry: dict) -> str:
+    if entry.get("saved"):
+        return ""
+    return ("Its settings could not be saved." if entry.get("tried") or entry.get("status") not in IN_QUEUE
+            else "Saving its settings...")
 
 
 def summary(entry: dict) -> str:
@@ -886,36 +906,28 @@ def summary(entry: dict) -> str:
     lines = [f"{label}: {meaning}"]
     if entry.get("error"):
         lines.append(str(entry["error"]))
-    details = [str(entry.get("model") or entry.get("model_type") or "")]
-    if entry.get("resolution"):
-        details.append(str(entry["resolution"]))
-    if entry.get("loras"):
-        details.append(f'{entry["loras"]} LoRA{"s" if entry["loras"] != 1 else ""}')
-    if entry.get("seed") not in (None, 0, -1):
-        details.append(f'seed {entry["seed"]}')
-    lines.append(" · ".join(item for item in details if item))
+    lines.append(details(entry))
     outputs = [os.path.basename(str(path)) for path in entry.get("outputs") or []]
     if outputs:
         lines.append("Made: " + ", ".join(outputs))
-    if not entry.get("saved"):
-        lines.append("Its settings could not be saved." if entry.get("tried") or entry.get("status") not in IN_QUEUE
-                     else "Saving its settings...")
+    lines.append(_unsaved(entry))
     return "\n".join(line for line in lines if line)
 
 
 def render(entries: list[dict], ns: str, thumbs: dict[str, str] | None = None,
            can_load: bool = True, can_queue: bool = True, live: bool = False, scheme: str = "pastel") -> str:
-    """The history as WanGP's queue shows its tasks: the same table, columns,
-    row colours and icon buttons, styled by WanGP's own queue rules (see
-    :func:`queue_css`).  Each button calls ``wgpQueueHistory(ns, action,
-    uid)``, which the plugin installs."""
+    """The history in WanGP's queue table, styled by WanGP's own queue rules
+    (see :func:`queue_css`), its row colours included -- with each task on
+    two lines: what it was, then what can be done with it, in buttons that
+    say so.  Each button calls ``wgpQueueHistory(ns, action, uid)``, which
+    the plugin installs."""
     esc = html.escape
     thumbs = thumbs or {}
     live = live or any(entry.get("status") in IN_QUEUE for entry in entries)
     if not entries:
         return (f'<div data-ns="{esc(ns)}" data-live="{int(live)}" class="lbh" '
                 f'style=\'text-align: center; color: grey; padding: 20px;\'>No task has entered the queue yet.</div>')
-    rows = []
+    bodies = []
     for index, entry in enumerate(entries):
         uid = str(entry.get("uid", ""))
         status = str(entry.get("status") or QUEUED)
@@ -928,39 +940,41 @@ def render(entries: list[dict], ns: str, thumbs: dict[str, str] | None = None,
                  if picture.startswith("data:image/") else "")
         saved = bool(entry.get("saved"))
         editing = str(entry.get("mode") or "").startswith("edit_")
-        load = (_icon_button(ns, "load", uid, "Load its settings into the form", EDIT_ICON)
-                if can_load and saved and not editing else "")
-        again = (_icon_button(ns, "requeue", uid, "Queue it again", REQUEUE_ICON)
-                 if can_queue and saved else "")
-        forget = (_icon_button(ns, "forget", uid, "Remove it from the history", REMOVE_ICON)
-                  if status not in IN_QUEUE else "")
+        buttons = []
+        if can_load and saved and not editing:
+            buttons.append(_button(ns, "load", uid, "Load settings",
+                                   "Load its settings into the form, as dropping its video would", EDIT_ICON))
+        if can_queue and saved:
+            buttons.append(_button(ns, "requeue", uid, "Queue again",
+                                   "Add it to the end of the queue again, as it was", REQUEUE_ICON))
+        if status not in IN_QUEUE:
+            buttons.append(_button(ns, "forget", uid, "Remove", "Remove it from the history", REMOVE_ICON))
+        note = _unsaved(entry) or details(entry)
         if scheme == "pastel":
             row_class, row_style = "pastel-row", f"--item-hue: {row_hue(entry.get('task_id'))};"
         else:
             row_class, row_style = "alternating-grey-row" + (" even-row" if index % 2 == 0 else ""), ""
-        rows.append(
-            f'<tr class="{row_class} lbh-{esc(status)}" style="{row_style}" '
-            f'title="{esc(summary(entry))}">'
+        bodies.append(
+            f'<tbody class="lbh-entry lbh-{esc(status)}" title="{esc(summary(entry))}">'
+            f'<tr class="{row_class} lbh-info" style="{row_style}">'
             f'<td class="center-align">{esc(label)}<div class="lbh-when">{esc(_when(entry.get("added")))}</div></td>'
             f'<td><div class="prompt-cell" title="{full}">{short}</div></td>'
             f'<td class="center-align">{_int(entry.get("length")) or ""}</td>'
             f'<td class="center-align">{_int(entry.get("steps")) or ""}</td>'
             f'<td class="center-align">{image}</td>'
-            f'<td class="center-align">{load}</td>'
-            f'<td class="center-align">{again}</td>'
-            f'<td class="center-align">{forget}</td>'
-            '</tr>')
+            '</tr>'
+            f'<tr class="{row_class} lbh-do" style="{row_style}"><td colspan="5"><div class="lbh-actions">'
+            f'<span class="lbh-note">{esc(note)}</span><span class="lbh-buttons">{"".join(buttons)}</span>'
+            '</div></td></tr>'
+            '</tbody>')
     table = (
         '<table><thead><tr>'
-        '<th style="width:12%;" class="center-align">Status</th>'
+        '<th style="width:8.5em;" class="center-align">Status</th>'
         '<th style="width:auto;" class="text-left">Prompt</th>'
-        '<th style="width:7%;" class="center-align">Length</th>'
-        '<th style="width:7%;" class="center-align">Steps</th>'
-        '<th style="width:10%;" class="center-align">Start/Ref</th>'
-        '<th style="width:4%;" class="center-align" title="Load"></th>'
-        '<th style="width:4%;" class="center-align" title="Queue again"></th>'
-        '<th style="width:4%;" class="center-align" title="Remove"></th>'
-        '</tr></thead><tbody>' + "".join(rows) + '</tbody></table>')
+        '<th style="width:9%;" class="center-align">Length</th>'
+        '<th style="width:9%;" class="center-align">Steps</th>'
+        '<th style="width:13%;" class="center-align">Start/Ref</th>'
+        '</tr></thead>' + "".join(bodies) + '</table>')
     return (f'<div class="lbh" data-ns="{esc(ns)}" data-live="{int(live)}" '
             f'style="max-height: 650px; overflow-y: auto;">{table}</div>')
 
