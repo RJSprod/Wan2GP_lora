@@ -796,6 +796,25 @@ ALWAYS RUN THE NEGATIVE TEST
   has. A viewport query cramped it on a folding phone, open or shut. Narrow,
   the slider takes a line of its own and every target is at least 44px.
 
+  Preview videos (tile/row "video" and Inspect "media" requests) go through
+  plugin._video_reply and lora_browser/playable_video.py. ffmpeg is found as
+  WanGP finds it (FFMPEG_BINARY, which shared/ffmpeg_setup.py sets to its
+  ffmpeg_bins copy, then PATH, then imageio-ffmpeg). `ffmpeg -i` (not ffprobe:
+  imageio-ffmpeg has no ffprobe) gives codec, profile and pixel format;
+  unplayable_reason decides against H.264/AV1/VP9 in MP4/MOV and VP8/VP9/AV1 in
+  WebM, 8-bit 4:2:0 only, no 4:4:4/4:2:2/10-bit/Intra H.264 profile. HEVC is
+  converted: Firefox and Chrome decode it only with the right GPU. Anything
+  else, or over MEDIA_INLINE_LIMIT, becomes libx264 yuv420p +faststart MP4 in
+  <data dir>/lora_browser_videos/<sha256(version|path|size|mtime)>.mp4, made
+  once (per-file lock), LRU-pruned to 512 MB. The reply then has
+  converted: true and a note (the video's tooltip). The browser plays every
+  video from a blob: URL built from the data: URI (Firefox refuses data: URIs
+  over 32 MB) and revokes it when the tile stops or Inspect closes/redraws. On
+  a <video> error it re-asks once with convert: true (playVideoReply) and
+  shows the reply's error if that fails too. Video requests wait VIDEO_WAIT
+  (320 s) in the media queue, against the 300 s conversion timeout.
+  Playwright's Chromium plays H.264 but not HEVC, which the browser tests use.
+
   Placeholder markers to be aware of: assets/*.js and *.css contain __INST__,
   __NS__, __ROOT__ etc. which plugin.py substitutes per instance at build time.
 

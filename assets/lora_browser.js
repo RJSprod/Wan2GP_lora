@@ -952,7 +952,8 @@
     S.playingTile = tile;
     tile.classList.add("lb-loading");
 
-    requestMedia({ kind: "video", id: id }, function (response) {
+    var request = { kind: "video", id: id };
+    requestMedia(request, function (response) {
       tile.classList.remove("lb-loading");
       if (!response || !response.data) {
         setStatus((response && response.error) || "Preview video unavailable.", true);
@@ -969,19 +970,33 @@
       video.playsInline = true;
       video.setAttribute("muted", "");
       video.setAttribute("playsinline", "");
-      video.src = response.data;
+      playVideoReply(video, response, request, {
+        wait: function () {
+          tile.classList.add("lb-loading");
+          setStatus("Converting this preview so your browser can play it...");
+        },
+        ready: function () {
+          tile.classList.remove("lb-loading");
+          setStatus("");
+        },
+        fail: function (message) {
+          stopPreviewVideo(tile);
+          setStatus(message, true);
+        }
+      });
       slot.replaceWith(video);
       tile.classList.add("lb-playing");
       var play = tile.querySelector(".lb-play");
       if (play) { play.textContent = "\u23F8"; play.title = "Pause preview"; }
       video.play().catch(function () { /* autoplay refusal is not fatal */ });
-    });
+    }, VIDEO_WAIT);
   }
 
   function stopPreviewVideo(tile) {
     var video = tile.querySelector("video.lb-thumb");
     if (video) {
       video.pause();
+      releaseVideo(video);
       video.replaceWith(thumbMedia(tile.dataset.id));
     }
     tile.classList.remove("lb-playing", "lb-loading");
@@ -1083,6 +1098,81 @@
       var batch = S.pendingThumbs.splice(0, 16);
       if (batch.length) { requestMedia({ kind: "thumbs", ids: batch }, null); }
     }, 90);
+  }
+
+  /* ------------------------------------------------ videos that play */
+
+  /* How long a video request may take: the server converts a video this
+     browser cannot play before answering, and gives up after five minutes. */
+  var VIDEO_WAIT = 320000;
+
+  /* A video arrives as a data: URI and plays from a blob: URL made of it:
+     Firefox refuses data: URIs over 32 MB, so a long preview would fail with
+     "No video with supported format and MIME type found." */
+  function blobUrl(data) {
+    var text = String(data || "");
+    var comma = text.indexOf(",");
+    if (text.slice(0, 5) !== "data:" || comma < 0 || typeof Blob === "undefined") { return text; }
+    var head = text.slice(5, comma);
+    try {
+      var binary = head.indexOf(";base64") >= 0 ? atob(text.slice(comma + 1)) : decodeURIComponent(text.slice(comma + 1));
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i += 1) { bytes[i] = binary.charCodeAt(i); }
+      return URL.createObjectURL(new Blob([bytes], { type: head.split(";")[0] || "video/mp4" }));
+    } catch (error) {
+      return text;
+    }
+  }
+
+  function setVideoData(video, data) {
+    releaseVideo(video);
+    video.src = blobUrl(data);
+  }
+
+  /* A blob: URL keeps the whole video in memory until it is let go. */
+  function releaseVideo(video) {
+    var source = (video && video.getAttribute("src")) || "";
+    if (source.indexOf("blob:") === 0) {
+      try { URL.revokeObjectURL(source); } catch (error) { /* already gone */ }
+    }
+  }
+
+  function releaseVideos(root) {
+    if (root) { root.querySelectorAll("video").forEach(releaseVideo); }
+  }
+
+  /* Play the video a reply carries in `video`. Should this browser not play
+     it -- HEVC in Firefox, say -- the server is asked once for a copy
+     converted to H.264: `hooks.wait()` while it is made, `hooks.ready()` when
+     it is in, `hooks.fail(sentence)` when nothing will play. */
+  function playVideoReply(video, response, request, hooks) {
+    var asked = !!(response.converted || request.convert);
+    setVideoData(video, response.data);
+    video.title = response.note || "";
+    video.addEventListener("error", function () {
+      if (asked) {
+        hooks.fail("This video can't play in your browser.");
+        return;
+      }
+      asked = true;
+      hooks.wait();
+      var again = { convert: true };
+      Object.keys(request).forEach(function (key) {
+        if (key !== "seq" && key !== "convert") { again[key] = request[key]; }
+      });
+      requestMedia(again, function (reply) {
+        if (!video.isConnected) { return; }
+        if (!reply || !reply.data) {
+          hooks.fail((reply && reply.error) || "This video can't play in your browser.");
+          return;
+        }
+        setVideoData(video, reply.data);
+        video.title = reply.note || "";
+        hooks.ready(reply);
+        var started = video.play();
+        if (started && started.catch) { started.catch(function () {}); }
+      }, VIDEO_WAIT);
+    });
   }
 
   /* One hidden bridge serves thumbnails, catalogue detail and media bytes, so
@@ -6831,6 +6921,7 @@
   function closeInspect() {
     if (!S.modal) { return; }
     document.removeEventListener("keydown", onInspectKey);
+    releaseVideos(S.modal);
     S.modal.remove();
     S.modal = null;
   }
@@ -6841,6 +6932,7 @@
     var media = overlay.querySelector('[data-lb="media"]');
 
     side.innerHTML = "";
+    releaseVideos(media);
     media.innerHTML = "";
 
     // A hard error means the LoRA itself could not be resolved, so there is
@@ -7059,14 +7151,29 @@
       }
     }
 
-    requestMedia({ kind: "media", id: id, index: item.index }, function (response) {
+    function say(text) {
+      var line = document.createElement("div");
+      line.className = "lb-media-loading";
+      line.textContent = text;
+      return line;
+    }
+
+    function badge(reply) {
+      var old = frame.querySelector(".lb-media-badge");
+      if (old) { old.remove(); }
+      if (reply && reply.converted) {
+        var mark = span("lb-media-badge", "Converted");
+        mark.title = reply.note || "";
+        frame.appendChild(mark);
+      }
+    }
+
+    var request = { kind: "media", id: id, index: item.index };
+    requestMedia(request, function (response) {
       if (!document.body.contains(card)) { return; }
       frame.innerHTML = "";
       if (!response || !response.data) {
-        var failed = document.createElement("div");
-        failed.className = "lb-media-loading";
-        failed.textContent = (response && response.error) || "Unavailable";
-        frame.appendChild(failed);
+        frame.appendChild(say((response && response.error) || "Unavailable"));
         return;
       }
       if (response.media_kind === "video") {
@@ -7075,8 +7182,25 @@
         video.loop = true;
         video.muted = true;
         video.playsInline = true;
-        video.src = response.data;
+        var waiting = null;
+        playVideoReply(video, response, request, {
+          wait: function () {
+            video.hidden = true;
+            waiting = frame.appendChild(say("Converting this video so your browser can play it..."));
+          },
+          ready: function (reply) {
+            if (waiting) { waiting.remove(); }
+            video.hidden = false;
+            badge(reply);
+          },
+          fail: function (message) {
+            releaseVideo(video);
+            frame.innerHTML = "";
+            frame.appendChild(say(message));
+          }
+        });
         frame.appendChild(video);
+        badge(response);
       } else {
         var image = document.createElement("img");
         image.loading = "lazy";
@@ -7084,7 +7208,7 @@
         image.src = response.data;
         frame.appendChild(image);
       }
-    });
+    }, item.kind === "video" ? VIDEO_WAIT : undefined);
     return card;
   }
 

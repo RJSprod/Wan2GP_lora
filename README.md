@@ -114,6 +114,8 @@ thumbnail browser and a real-time strength editor.
 - **Video previews play in place.** A LoRA whose only preview is a video still
   gets a first-frame thumbnail; a play badge swaps in a muted, looping,
   on-demand player. Nothing is fetched until you click it.
+- **Every preview video plays, whatever it was saved as.** See
+  [Videos your browser cannot play](#videos-your-browser-cannot-play).
 - **Stack profiles** — save, recall, update, rename, delete, and set a default
   per model — plus favourites, tags and a persistent thumbnail zoom. A profile
   is never locked to the model it was saved under: only the availability of its
@@ -1045,6 +1047,27 @@ Each download is therefore saved as what its bytes are, so a WebM stays a WebM
 and plays; a web page or an empty response is reported as a failure rather than
 saved, so the next fetch tries again instead of counting it as done. A tile with
 only a video preview gets its first frame as the thumbnail.
+
+### Videos your browser cannot play
+
+A video is whatever its creator uploaded, and an `.mp4` can hold formats no
+browser decodes: HEVC (H.265), H.264 saved with 10-bit or 4:4:4 colour or
+losslessly (`crf 0`), MPEG-4 Part 2, ProRes. Firefox then says *No video with
+supported format and MIME type found*; other browsers show a black box.
+
+Before a preview or an Inspect video is sent, the ffmpeg WanGP ships says what
+it holds. Anything outside what every current browser plays (H.264 in 8-bit
+4:2:0 colour, VP8, VP9 and AV1 in MP4 or WebM), and anything over 32 MB, is
+converted to H.264 first: at most 1280 pixels wide and 60 seconds long. The copy
+is kept in `lora_browser_videos/` next to WanGP's config (at most 512 MB, oldest
+dropped first), so it is converted only once. Your files are never changed.
+WanGP's console logs each conversion and why it was needed.
+
+In Inspect, a converted video is marked *Converted*, and hovering over it says
+what the original was. If your browser still refuses a video it was sent as it
+is, the panel asks for a converted copy itself and shows *Converting...* while
+it is made. If nothing can play it, it says so in words instead of the
+browser's message.
 
 ### Civitai API key
 

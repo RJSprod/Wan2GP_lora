@@ -965,6 +965,7 @@
   padding: 8px;
 }
 .lb-media-frame {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -979,6 +980,19 @@
   max-height: 46vh;
   border-radius: var(--radius-xs, 4px);
   display: block;
+}
+/* A copy converted because the browser cannot play the original. */
+.lb-media-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, 4px);
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: var(--text-xxs, 10px);
+  line-height: 1.5;
+  pointer-events: none;
 }
 .lb-media-loading {
   padding: 20px;

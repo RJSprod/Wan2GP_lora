@@ -13,6 +13,7 @@ the thumbnail tests skip without Pillow.
 
 import json
 import os
+import shutil
 import socket
 import threading
 from contextlib import contextmanager
@@ -1682,16 +1683,163 @@ class TestRowPictures:
         assert collapse.is_disabled()
         assert problems == []
 
-    def test_a_video_preview_plays_in_its_row(self, pictures_panel):
+    def test_a_broken_video_preview_says_so_in_its_row(self, pictures_panel):
+        """lora_02's preview is one byte: it plays in no browser and converts
+        with no ffmpeg, so the row says so and shows its picture again. Real
+        previews playing are TestVideosThatPlay's."""
         page, _, _ = pictures_panel
         cell = page.locator('.lb-row[data-id="lora_02.safetensors"] .lb-row-thumb')
         cell.locator(".lb-play").click()
-        settle(page, 1000)
-        assert cell.locator("video.lb-thumb").count() == 1
-        cell.locator(".lb-play").click()
-        settle(page, 300)
+        page.wait_for_function(
+            "() => /can't play in your browser/.test(document.querySelector('.lb-status')?.textContent || '')",
+            timeout=20000)
         assert cell.locator("video").count() == 0
         assert cell.locator(".lb-placeholder").count() == 1
+        assert cell.locator(".lb-play").text_content() == "\u25B6"
+
+
+# ------------------------------------------- videos a browser cannot play
+
+from . import test_playable_video as pv_tests  # noqa: E402
+
+#: The panel's row play button, and the video it swaps in.
+PLAY = '.lb-row[data-id="{}"] .lb-row-thumb .lb-play'
+ROW_VIDEO = '.lb-row[data-id="{}"] .lb-row-thumb video'
+
+
+@pytest.fixture(scope="module")
+def videos_panel(chromium, tmp_path_factory):
+    """Previews as creators upload them. This Chromium plays H.264 but not
+    HEVC, as Firefox does not on most PCs: lora_01's preview is H.264, lora_02's
+    HEVC, lora_03's no video at all, and lora_01's Civitai example is HEVC."""
+    if "libx265" not in pv_tests.ENCODERS or "libx264" not in pv_tests.ENCODERS:
+        pytest.skip("needs ffmpeg with libx264 and libx265")
+    root = tmp_path_factory.mktemp("browser-videos")
+    loras = root / "loras"
+    loras.mkdir()
+    for name in ("lora_01", "lora_02", "lora_03"):
+        (loras / f"{name}.safetensors").write_bytes(b"")
+    shutil.copy(pv_tests.TINY_H264, loras / "lora_01.mp4")
+    pv_tests.clip(loras / "lora_02.mp4", "libx265", size="64x64")
+    (loras / "lora_03.mp4").write_bytes(b"\x00")
+    media = loras / "lora_01" / "media"
+    media.mkdir(parents=True)
+    pv_tests.clip(media / "001.mp4", "libx265", size="96x64")
+
+    host = _Host(root)
+    host.selected = ["lora_01.safetensors", "lora_02.safetensors", "lora_03.safetensors"]
+    host.multipliers = "1 1 1"
+    serve = host.media
+    host.requests = []
+
+    def media_logged(body):
+        host.requests.append(json.loads(body))
+        return serve(body)
+
+    host.media = media_logged
+    with _open_panel(chromium, host) as opened:
+        settle(opened[0], 600)
+        yield opened
+
+
+def playing(page, selector, timeout=20000):
+    """The video at ``selector`` once it has a picture: its width, source and title."""
+    page.wait_for_function(
+        "(sel) => { const v = document.querySelector(sel); return !!v && v.videoWidth > 0; }",
+        arg=selector, timeout=timeout)
+    return page.evaluate(
+        "(sel) => { const v = document.querySelector(sel); return [v.videoWidth, v.getAttribute('src'), v.title]; }",
+        selector)
+
+
+def stop(page, lora):
+    if page.locator(ROW_VIDEO.format(lora)).count():
+        page.locator(PLAY.format(lora)).click()
+        settle(page, 200)
+
+
+class TestVideosThatPlay:
+    def test_an_h264_preview_plays_as_it_is_from_a_blob(self, videos_panel):
+        page, host, problems = videos_panel
+        host.requests.clear()
+        page.locator(PLAY.format("lora_01.safetensors")).click()
+        width, source, title = playing(page, ROW_VIDEO.format("lora_01.safetensors"))
+        assert width == 64
+        # Not a data: URI: Firefox refuses those over 32 MB.
+        assert source.startswith("blob:")
+        assert title == ""
+        assert [request.get("convert") for request in host.requests if request["kind"] == "video"] == [None]
+        stop(page, "lora_01.safetensors")
+        assert problems == []
+
+    def test_an_hevc_preview_arrives_converted_and_plays(self, videos_panel):
+        page, host, problems = videos_panel
+        host.requests.clear()
+        page.locator(PLAY.format("lora_02.safetensors")).click()
+        width, _, title = playing(page, ROW_VIDEO.format("lora_02.safetensors"))
+        assert width == 64
+        assert "HEVC" in title
+        # One request: the server converted it before answering.
+        assert len([request for request in host.requests if request["kind"] == "video"]) == 1
+        stop(page, "lora_02.safetensors")
+        assert problems == []
+
+    def test_a_preview_the_browser_fails_to_play_is_asked_for_again_converted(self, videos_panel, monkeypatch):
+        page, host, problems = videos_panel
+        # The server takes it for playable; the browser finds it is not.
+        monkeypatch.setattr(bridge.plugin_module.pv, "unplayable_reason", lambda info, container: "")
+        host.requests.clear()
+        page.locator(PLAY.format("lora_02.safetensors")).click()
+        width, _, title = playing(page, ROW_VIDEO.format("lora_02.safetensors"))
+        assert width == 64
+        assert "your browser could not play" in title
+        assert [request.get("convert") for request in host.requests if request["kind"] == "video"] == [None, True]
+        stop(page, "lora_02.safetensors")
+        assert problems == []
+
+    def test_a_preview_that_is_no_video_says_so_and_goes_back(self, videos_panel):
+        page, _, _ = videos_panel
+        page.locator(PLAY.format("lora_03.safetensors")).click()
+        page.wait_for_function(
+            "() => /can't play in your browser/.test(document.querySelector('.lb-status')?.textContent || '')",
+            timeout=20000)
+        assert page.locator(ROW_VIDEO.format("lora_03.safetensors")).count() == 0
+        assert page.locator(PLAY.format("lora_03.safetensors")).text_content() == "\u25B6"
+
+    def test_an_hevc_example_in_inspect_plays_marked_converted(self, videos_panel):
+        page, _, problems = videos_panel
+        page.locator('.lb-row[data-id="lora_01.safetensors"] .lb-row-thumb-open').click()
+        width, source, title = playing(page, ".lb-media-frame video")
+        assert width == 96 and "HEVC" in title
+        assert page.locator(".lb-media-frame .lb-media-badge").text_content() == "Converted"
+        page.keyboard.press("Escape")
+        settle(page, 200)
+        # Closing let go of the video it held (and the probe's failed fetch is logged).
+        assert page.evaluate("(url) => fetch(url).then(() => 'kept', () => 'released')", source) == "released"
+        problems[:] = [problem for problem in problems if "ERR_FILE_NOT_FOUND" not in problem]
+        assert problems == []
+
+    def test_an_example_the_browser_fails_to_play_shows_converting_then_plays(self, videos_panel, monkeypatch):
+        page, host, problems = videos_panel
+        monkeypatch.setattr(bridge.plugin_module.pv, "unplayable_reason", lambda info, container: "")
+        slow = host.plugin._playable.convert
+
+        def slower(path):
+            import time
+            time.sleep(0.8)
+            return slow(path)
+
+        monkeypatch.setattr(host.plugin._playable, "convert", slower)
+        host.requests.clear()
+        page.locator('.lb-row[data-id="lora_01.safetensors"] .lb-row-thumb-open').click()
+        page.wait_for_selector(".lb-media-frame .lb-media-loading:has-text('Converting')", timeout=20000)
+        width, _, title = playing(page, ".lb-media-frame video")
+        assert width == 96 and "your browser could not play" in title
+        assert page.locator(".lb-media-frame .lb-media-loading").count() == 0
+        assert [request.get("convert") for request in host.requests if request["kind"] == "media"] == [None, True]
+        page.keyboard.press("Escape")
+        settle(page, 200)
+        assert problems == []
 
 
 # ------------------------------------------- list view, modes, groups, bakes

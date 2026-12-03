@@ -8,6 +8,7 @@ __pycache__/
 # Plugin state written at runtime when WanGP's config directory is unavailable
 data/
 lora_browser_thumbs/
+lora_browser_videos/
 wan2gp_lora_browser.json
 
 # Visual-only/audio-only copies and baked groups, built at runtime
