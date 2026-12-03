@@ -498,6 +498,26 @@ WHY IT TOOK FOUR ROUNDS
     A separate gr.HTML holding only <style> takes a gap in the column; send
     the style with the table instead.
 
+    Queue with current setup. generate_media_tab's locals include
+    set_save_form_event(trigger) -- WanGP hands it to plugin tabs too -- which
+    chains validate_wizard_prompt then save_inputs(target "state"): the form
+    lands in state["all_settings"][model_type] (get_model_settings(state,
+    model_type); model_type via get_state_model_type(state)), the same dict
+    "Add to queue" reads in process_prompt_and_add_tasks. So the button's
+    hidden trigger is passed through set_save_form_event(btn.click) and the
+    plugin's handler is .then()'d after it. The task's attachments
+    (ATTACHMENT_KEYS), prompt/alt_prompt and image/video/audio_prompt_type go
+    on that dict, model_type set, client_id "", and it goes in through
+    gen["inline_queue"]: _parse_task_manifest loads path attachments and
+    validate_task -> validate_settings checks it like a settings file (WanGP's
+    API submits the same shape).
+
+    WanGP's queue table renders "Queue is empty." while one task runs (it
+    shows queue[1:]), so queue_html.change does not fire when a lone task
+    starts or ends. The history polls every 4 s while visible with its
+    revision (QueueHistory.revision, +1 per _write); an unchanged revision
+    gets gr.update(), so idle polls send no table.
+
     The queue's action columns are 4% wide each with 8px*scale padding a
     side: at some widths/UI scales nothing is left for the 20px icon and it
     vanishes (a user saw three empty columns). So the history does NOT copy

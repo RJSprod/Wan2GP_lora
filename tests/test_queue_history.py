@@ -265,6 +265,48 @@ def test_queue_again_hands_wangp_the_task_with_its_media(history, gen, video):
     assert task["plugin_data"][qh.MARK] == {"from": uid}
 
 
+#: WanGP's form as its save-form step puts it in the session: another LoRA,
+#: other settings, a picture of its own and another prompt.
+FORM = {"model_type": "ltx2_22B_distilled", "prompt": "what the form says now", "seed": -1,
+        "resolution": "1280x720", "video_length": 121, "num_inference_steps": 12,
+        "activated_loras": ["new.safetensors"], "loras_multipliers": "0.8", "repeat_generation": 1,
+        "image_prompt_type": "", "image_start": ["the form's own picture.png"], "negative_prompt": "blurry",
+        "lset_name": "a preset", "client_id": ""}
+
+
+def test_with_current_setup_the_task_keeps_its_inputs_and_takes_the_forms_settings(history, gen, video):
+    gen["queue"].append(make_task(1, "a fox on a video", video_guide=video, video_prompt_type="VG",
+                                  image_prompt_type="", alt_prompt="soft wind"))
+    history.observe(gen)
+    uid = only(history)["uid"]
+
+    tasks = history.queue_with_setup(uid, 9, FORM, "ltx2_22B_distilled")
+    assert len(tasks) == 1 and tasks[0]["id"] == 9
+    params = tasks[0]["params"]
+    # The task's own: what it was given.
+    assert params["prompt"] == "a fox on a video" and params["alt_prompt"] == "soft wind"
+    assert os.path.isfile(params["video_guide"]) and params["video_prompt_type"] == "VG"
+    assert params["image_prompt_type"] == ""
+    # Not the form's picture: the task had none.
+    assert params["image_start"] is None
+    # The form's: model, LoRAs and every other setting.
+    assert params["activated_loras"] == ["new.safetensors"] and params["loras_multipliers"] == "0.8"
+    assert (params["resolution"], params["video_length"], params["num_inference_steps"]) == ("1280x720", 121, 12)
+    assert params["negative_prompt"] == "blurry" and params["seed"] == -1
+    assert params["model_type"] == "ltx2_22B_distilled" and params["client_id"] == ""
+    assert "lset_name" not in params and "state" not in params
+    assert tasks[0]["plugin_data"][qh.MARK] == {"from": uid}
+    # The form itself is not touched.
+    assert FORM["image_start"] == ["the form's own picture.png"] and FORM["prompt"] == "what the form says now"
+
+
+def test_a_post_processing_task_has_no_setup_to_run_with(history, gen):
+    gen["queue"].append(make_task(1, mode="edit_postprocessing"))
+    history.observe(gen)
+    with pytest.raises(LookupError):
+        history.queue_with_setup(only(history)["uid"], 2, FORM, "ltx2_22B_distilled")
+
+
 def test_a_task_queued_again_is_a_new_entry(history, gen):
     gen["queue"].append(make_task(1))
     history.observe(gen)
@@ -479,6 +521,20 @@ def test_tasks_still_queued_are_never_dropped_for_the_limit(folder, gen):
     assert len(history.entries()) == 3
 
 
+def test_every_change_moves_the_revision_the_page_refreshes_by(history, gen):
+    start = history.revision
+    gen["queue"].append(make_task(1))
+    history.observe(gen)
+    queued = history.revision
+    assert queued > start
+    history.observe(gen)
+    assert history.revision == queued                  # nothing new, nothing to draw
+    gen["queue"].clear()
+    history.observe(gen)
+    assert history.revision > queued
+    assert f'data-rev="{history.revision}"' in qh.render(history.entries(), "ns", revision=history.revision)
+
+
 def test_an_empty_history_says_what_it_will_hold():
     html = qh.render([], "ns")
     assert "No task has entered the queue yet" in html
@@ -613,6 +669,44 @@ def test_queue_again_goes_through_wangps_inline_queue(plugin):
     # A second click before WanGP has read the first adds to it.
     plugin._history_act(request("requeue", uid), state, None, True)
     assert len(gen["inline_queue"]) == 2
+
+
+def test_queue_with_current_setup_reads_wangps_form_from_the_session(plugin):
+    gen = {"queue": [], "file_list": []}
+    state = {"gen": gen, "model_type": "ltx2_22B_distilled", "all_settings": {"ltx2_22B_distilled": dict(FORM)}}
+    uid = queued_once(plugin, gen, make_task(1))
+
+    (note, warn, live), form, model, trigger = plugin._history_act(
+        request("requeue_setup", uid), state, None, True)
+    assert live and not warn and "current setup" in note and "a fox in the snow" in note
+    assert isinstance(trigger, str) and trigger
+    params = gen["inline_queue"][0]["params"]
+    assert params["prompt"] == "a fox in the snow"
+    assert params["activated_loras"] == ["new.safetensors"] and params["num_inference_steps"] == 12
+
+    # WanGP's own readers win where it has them.
+    plugin.get_state_model_type = lambda state: "other_model"
+    plugin.get_model_settings = lambda state, model_type: dict(FORM, model_type=model_type, seed=5)
+    gen.pop("inline_queue")
+    plugin._history_act(request("requeue_setup", uid), state, None, True)
+    params = gen["inline_queue"][0]["params"]
+    assert params["model_type"] == "other_model" and params["seed"] == 5
+
+
+def test_queue_with_current_setup_says_when_the_form_cannot_be_read(plugin):
+    gen = {"queue": [], "file_list": []}
+    uid = queued_once(plugin, gen, make_task(1))
+    (note, warn, live), *_ = plugin._history_act(request("requeue_setup", uid), {"gen": gen}, None, True)
+    assert warn and "form could not be read" in note
+    assert "inline_queue" not in gen
+
+
+def test_the_current_setup_button_is_offered_only_where_it_works(history, gen):
+    gen["queue"].append(make_task(1))
+    history.observe(gen)
+    assert "'requeue_setup'" not in qh.render(history.entries(), "ns")
+    html = qh.render(history.entries(), "ns", can_setup=True)
+    assert "'requeue_setup'" in html and ">Queue with current setup<" in html and qh.SETUP_ICON in html
 
 
 def test_next_task_id_follows_wangps_counter(plugin):

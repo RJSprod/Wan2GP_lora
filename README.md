@@ -1064,7 +1064,7 @@ under it — and it lists every task that entered the queue, from the form,
 *Load Queue* or WanGP's assistant, newest first. Each task takes two lines:
 what it was (status, prompt, length, steps, picture), then its model,
 resolution and seed beside buttons that say what they do — **Load settings**,
-**Queue again**, **Remove**. They keep their size at any width or UI scale and
+**Queue again**, **Queue with current setup**, **Remove**. They keep their size at any width or UI scale and
 go under the details when the column is narrow (the queue's own narrow icon
 columns can squeeze their icons out of sight).
 
@@ -1083,8 +1083,20 @@ columns can squeeze their icons out of sight).
   was another one — its images, videos and audio included.
 - **Queue again** adds the task to the end of the queue as
   it was, media and all, without touching the form.
+- **Queue with current setup** runs the task's inputs against what is in the
+  form now: its images, videos and audio (and the switches that say which of
+  them it uses) and its prompt are the task's; the model, LoRAs and every
+  other setting — steps, resolution, length, seed, negative prompt — are the
+  form's, exactly as *Add to queue* would take them (WanGP saves its form
+  first, then checks the task as it checks any it is given). The form itself
+  is left as it is. A task the current model cannot run is refused with
+  WanGP's own message.
 - **Remove** forgets one task; **Clear History** every task no
   longer queued, after asking. A task still in the queue stays.
+- **Up to date while open.** The list checks every few seconds for anything
+  new — a task queued, started or finished — and is redrawn only when
+  something changed. (WanGP's own queue table stays "Queue is empty." while a
+  single task runs, so its redraws alone would miss it.)
 
 It is collapsed until you open it; a click on its title opens and closes it,
 as with *Queue Management*. It keeps the **newest 50 tasks**: when a new one
