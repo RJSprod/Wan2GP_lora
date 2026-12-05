@@ -62,8 +62,8 @@ thumbnail browser and a real-time strength editor.
 - **A list view for long stacks.** One line per LoRA — picture, name, what each
   phase applies and its switch — with a scheduled phase shown as how many steps
   it runs on. Click a line to open that LoRA's full editor under it; one is
-  open at a time. *Cards* shows every editor at once, as before. See
-  [The list view](#the-list-view).
+  open at a time. *Cards* shows every editor at once, as before. **Reorder**
+  drags the LoRAs into another order. See [The list view](#the-list-view).
 - **Visual only / Audio only on LTX-2.** Apply just the picture side or just
   the sound side of a LoRA, one LoRA at a time or every LoRA in one go. The
   panel builds an exact copy holding only that side, in the background, the
@@ -517,6 +517,13 @@ window, with WanGP dimmed round its edges — that puts two recipes side by side
   between the two is listed at the top; what is the same on both sides comes
   last, under a divider. The order is set when the two sides are picked, so a
   row never moves away while you edit it.
+- **A group is framed as one.** The LoRAs of a group sit together in a
+  purple frame with its letter, *Group A* (or *Shrunk group A*), and what
+  kind of group it is: how many LoRAs, one strength for all or one for
+  picture and one for sound, baked or shrunk into one file — and, when the
+  other side groups them otherwise or not at all, that too. A group that
+  differs anywhere is listed with what differs, all of it, since its LoRAs
+  change together. Their *Group* tags are the frame's purple.
 - **Gold means something differs**: the right side of every LoRA that
   differs fades from gold at its left edge, over its green or red — those say
   which way, gold says that it does. Editing recolours it at once. The gold is
@@ -569,6 +576,37 @@ at once instead; the panel remembers which view you last used.
 make them visual only, audio only or normal (on LTX-2), or group them. On a
 narrow panel each line puts its phases under its name, each with its own
 `P1` / `P2` label.
+
+#### Putting the LoRAs in another order
+
+**Reorder**, beside *Collapse all*, turns the list into one you drag: each
+line gets a ⠇ handle, and a line dragged up or down — by its handle, or
+anywhere on it with a mouse — moves the others out of its way and drops where
+you let go. WanGP gets its LoRAs, and their multipliers, in that order the
+moment you drop.
+
+```
+ Drag a LoRA by its ⠇ handle to move it, or use ↑ ↓ on the focused one.
+ ⠇  [●]  Detail_Enhancer            0.71
+ ⠇  [●]  Film_Grain                 0.5
+ ⠇  [●]  (A) Group A  2 LoRAs       0.6     ← moves as one line
+ ⠇  [●]  Motion_Boost               ∿ 23 steps
+```
+
+- **The list has to be collapsed.** While a LoRA's editor is open, *Reorder*
+  is off and says to close it first: Done or *Collapse all*, then Reorder.
+  From *Cards*, Reorder shows the list while you reorder and **Done** brings
+  the cards back; the view you chose is not changed.
+- **A LoRA moves with everything it has**: its multiplier and schedule, a
+  switched-off LoRA its place, a group all its LoRAs (and its baked file) as
+  one line, a LoRA in separate picture and sound strengths both halves.
+- **The keyboard works too**: Reorder puts the focus on the first handle;
+  Tab between handles, ↑ / ↓ move the focused LoRA one place, Escape or Done
+  ends.
+- LoRAs WanGP manages itself (an accelerator's, left of the `|` in the
+  multipliers) stay first and have no handle.
+- On a phone, drag by the handle — the rest of the line scrolls the page. The
+  page scrolls by itself when you drag near its top or bottom edge.
 
 ### Visual only and audio only (LTX-2)
 
@@ -1103,7 +1141,11 @@ columns can squeeze their icons out of sight).
   made in the queue is kept: the history holds the task as it ran.
 - **Load settings** puts the task's settings in the form, exactly as
   dropping a video or a settings file on WanGP does — switching model if it
-  was another one — its images, videos and audio included.
+  was another one — its images, videos and audio included. **The page stays
+  where it is**: the row you clicked is held in place on screen while WanGP
+  refills the form, and the list keeps its own scroll, so you can load one
+  task after another without scrolling back. Scrolling yourself lets go at
+  once. Queue again and Remove keep the place the same way.
 - **Queue again** adds the task to the end of the queue as
   it was, media and all, without touching the form.
 - **Queue with current setup** runs the task's inputs against what is in the

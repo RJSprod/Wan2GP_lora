@@ -2339,3 +2339,30 @@ class TestPasteSchedule:
         # Two values over a four-step run: spread over the steps the way
         # WanGP spreads them, so the editor shows each step.
         assert mults["value"] == "1 1,1,0.5,0.5"
+
+
+class TestReordering:
+    """The panel's rows dragged into another order: WanGP's selection and
+    multipliers follow."""
+
+    def test_the_stack_takes_the_new_order(self, plugin, state):
+        text = "0.1;0.2 0.3;0.4 0.5;0.6"
+        choices, mults, payload = act(plugin, {"type": "reorder", "order": [
+            "sub/c.safetensors", "a.safetensors", "b.safetensors"]}, state, LORAS, text)
+        assert choices["value"] == ["sub/c.safetensors", "a.safetensors", "b.safetensors"]
+        assert mults["value"] == "0.5;0.6 0.1;0.2 0.3;0.4"
+        assert [row["id"] for row in payload["active"]] == choices["value"]
+
+    def test_a_group_moves_as_one_row(self, plugin, state):
+        text = "1;1 0.5;0.4 0.5;0.4\n#lora_group A b.safetensors\n#lora_group A sub/c.safetensors"
+        payload = payload_of(plugin, state, LORAS, text)
+        group = next(row for row in payload["active"] if row.get("kind") == "group")
+        choices, mults, _ = act(plugin, {"type": "reorder", "order": ["g:" + group["group"], "a.safetensors"]},
+                                state, LORAS, text)
+        assert choices["value"] == ["b.safetensors", "sub/c.safetensors", "a.safetensors"]
+        assert mults["value"].split("\n")[0] == "0.5;0.4 0.5;0.4 1;1"
+
+    @pytest.mark.parametrize("order", [None, "a.safetensors", ["a.safetensors", "b.safetensors"]])
+    def test_nothing_to_move_writes_nothing(self, plugin, state, order):
+        _, mults, _ = act(plugin, {"type": "reorder", "order": order}, state, LORAS, "1;1 1;1 1;1")
+        assert "value" not in mults

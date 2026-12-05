@@ -112,6 +112,11 @@
     mediaTimer: null,
     bulkTimer: null,
     playingTile: null,
+    //: Reorder: the list's rows dragged into another order. Only with every
+    //  LoRA closed; from Cards it shows the list, and Done goes back.
+    reordering: false,
+    reorderFrom: "",
+    reorderFocus: "",
     searchTerms: [],
     modal: null,
     pendingValues: {},
@@ -342,6 +347,8 @@
             'title="Bake the stack down into as few files as run the same, so it takes less memory">Shrink</button>' +
           '<button type="button" class="lb-btn" data-lb="collapse-all" disabled ' +
             'title="Close the open LoRA - nothing in it changes">Collapse all</button>' +
+          '<button type="button" class="lb-btn" data-lb="reorder" aria-pressed="false" disabled ' +
+            'title="Drag the LoRAs into another order">Reorder</button>' +
           '<button type="button" class="lb-btn" data-lb="paste" aria-haspopup="dialog" aria-expanded="false" ' +
             'title="Load a LoRA stack from text - one name: x multiplier per line">Paste stack</button>' +
           '<button type="button" class="lb-btn" data-lb="disable-all" ' +
@@ -369,7 +376,7 @@
       search: pick("search"), zoom: pick("zoom"), zoomValue: pick("zoom-value"),
       zoomIn: pick("zoom-in"), zoomOut: pick("zoom-out"),
       gridWrap: pick("grid-wrap"), grid: pick("grid"),
-      activeTitle: pick("active-title"), collapseAll: pick("collapse-all"), compare: pick("compare"), shrink: pick("shrink"),
+      activeTitle: pick("active-title"), collapseAll: pick("collapse-all"), reorder: pick("reorder"), compare: pick("compare"), shrink: pick("shrink"),
       paste: pick("paste"), disableAll: pick("disable-all"),
       enableAll: pick("enable-all"), rows: pick("rows"), status: pick("status"),
       nativeToggle: pick("native"),
@@ -497,6 +504,7 @@
     });
 
     el.collapseAll.addEventListener("click", collapseAll);
+    el.reorder.addEventListener("click", function () { setReordering(!S.reordering); });
     el.compare.addEventListener("click", openCompare);
     el.shrink.addEventListener("click", openShrinkDialog);
     el.paste.addEventListener("click", togglePaste);
@@ -1330,7 +1338,8 @@
     }).join("|") + "#" + S.phases.effective + "#" + S.nameMode + "#" + S.steps
       + "#" + S.phaseSteps.join(",") + "#" + (S.schedulingEnabled ? "sched" : "nosched")
       + "#" + S.view + "#" + S.openRow + "#" + S.fullKey + "#" + (S.avSupported ? "av" : "")
-      + "#" + (S.selecting ? "sel:" + Object.keys(S.selected).sort().join(",") : "");
+      + "#" + (S.selecting ? "sel:" + Object.keys(S.selected).sort().join(",") : "")
+      + "#" + (S.reordering ? "reorder" : "");
   }
 
   /* What decides a row's structure -- its own, or one side's. Values are not
@@ -1405,6 +1414,12 @@
     requestRowThumbs();
     paintCollapseAll();
     paintSheet();
+    if (S.reordering && S.reorderFocus) {
+      // The handle that was moved keeps the keyboard.
+      var grip = el.rows.querySelector('.lb-li-grip[data-key="' + cssEscape(S.reorderFocus) + '"]');
+      S.reorderFocus = "";
+      if (grip) { grip.focus({ preventScroll: true }); }
+    }
   }
 
   /* Closes the open LoRA, and full screen with it. A view change, as each
@@ -1420,6 +1435,211 @@
     var open = (S.view === "list" && !!S.openRow) || !!S.fullKey;
     el.collapseAll.disabled = !open;
     el.collapseAll.title = open ? "Close the open LoRA - nothing in it changes" : "No LoRA is open";
+    paintReorder(open);
+  }
+
+  /* ------------------------------------------------------- reordering
+
+     With every LoRA closed, Reorder turns the list into one to drag: each
+     line by its handle (a mouse can take it anywhere on the line), or the
+     focused handle by the arrow keys. A group moves whole, its LoRAs with it;
+     WanGP's own LoRAs stay where WanGP put them. Each move goes to WanGP at
+     once, as its LoRAs and multipliers in the new order. An open LoRA has to
+     be closed first: an editor is no thing to drag. */
+
+  function movableRow(row) {
+    return !row.system_managed && row.kind !== "double";
+  }
+
+  function paintReorder(open) {
+    if (!el.reorder) { return; }
+    var count = S.rows.filter(movableRow).length;
+    el.reorder.textContent = S.reordering ? "Done" : "Reorder";
+    el.reorder.setAttribute("aria-pressed", S.reordering ? "true" : "false");
+    el.reorder.classList.toggle("lb-on", S.reordering);
+    el.reorder.disabled = !S.reordering && (open || count < 2);
+    el.reorder.title = S.reordering ? "Done reordering"
+      : open ? "Close the open LoRA to reorder the stack"
+        : count < 2 ? "Two or more LoRAs can be put in another order"
+          : "Drag the LoRAs into another order";
+  }
+
+  function setReordering(on) {
+    on = !!on;
+    if (on === S.reordering) { return; }
+    if (on && ((S.view === "list" && S.openRow) || S.fullKey)) { return; }
+    S.reordering = on;
+    S.reorderFocus = "";
+    if (on) {
+      S.selecting = false;
+      S.selected = {};
+      S.openRow = "";
+      if (S.view !== "list") {
+        // Shown, not saved: Done brings the cards back.
+        S.reorderFrom = S.view;
+        S.view = "list";
+      }
+    } else if (S.reorderFrom) {
+      S.view = S.reorderFrom;
+      S.reorderFrom = "";
+    }
+    renderHeader();
+    renderRows(true);
+    paintBulk();
+    if (on) {
+      var first = el.rows.querySelector(".lb-li-grip");
+      if (first) { first.focus({ preventScroll: true }); }
+    } else if (el.reorder) {
+      el.reorder.focus({ preventScroll: true });
+    }
+  }
+
+  /* The rows in a new order -- ``keys`` the movable ones' -- shown at once,
+     then sent; the payload that follows confirms it. */
+  function commitOrder(keys, focusKey) {
+    var byKey = {};
+    S.rows.forEach(function (row) { byKey[rowKey(row)] = row; });
+    var queue = keys.map(function (key) { return byKey[key]; }).filter(Boolean);
+    S.rows = S.rows.map(function (row) { return movableRow(row) ? queue.shift() || row : row; });
+    S.reorderFocus = focusKey || "";
+    renderRows(true);
+    send({ type: "reorder", order: keys });
+  }
+
+  function movableKeys(list) {
+    return Array.prototype.map.call(list.querySelectorAll(".lb-li-unit:not(.lb-li-fixed)"), function (unit) {
+      return unit.dataset.key;
+    });
+  }
+
+  /* The arrow keys on a focused handle move its LoRA one place. */
+  function onGripKey(event) {
+    var unit = event.target.closest(".lb-li-unit");
+    var list = unit && unit.closest(".lb-list");
+    if (event.key === "Escape") { event.preventDefault(); setReordering(false); return; }
+    if (!list || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) { return; }
+    event.preventDefault();
+    var keys = movableKeys(list);
+    var from = keys.indexOf(unit.dataset.key);
+    var to = from + (event.key === "ArrowUp" ? -1 : 1);
+    if (from < 0 || to < 0 || to >= keys.length) { return; }
+    keys.splice(to, 0, keys.splice(from, 1)[0]);
+    commitOrder(keys, unit.dataset.key);
+  }
+
+  /* What scrolls the list: the nearest scrolling box, or the page. */
+  function scrollerOf(node) {
+    for (var at = node.parentElement; at && at !== document.body && at !== document.documentElement; at = at.parentElement) {
+      var style = window.getComputedStyle(at);
+      if (/(auto|scroll|overlay)/.test(style.overflowY) && at.scrollHeight > at.clientHeight + 1) { return at; }
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  /* Dragging a line: it follows the pointer, the others make room, and where
+     it is let go is where it goes. Near the top or bottom of the screen the
+     page scrolls along. A finger drags by the handle only, so the page still
+     scrolls under it anywhere else. */
+  function wireReorder(list) {
+    list.addEventListener("pointerdown", function (event) {
+      if (event.button !== 0 || !S.reordering) { return; }
+      var unit = event.target.closest(".lb-li-unit");
+      if (!unit || unit.classList.contains("lb-li-fixed") || !list.contains(unit)) { return; }
+      if (event.pointerType === "touch" && !event.target.closest(".lb-li-grip")) { return; }
+      var pointer = event.pointerId;
+      var startY = event.clientY;
+      var lastY = startY;
+      var box = scrollerOf(list);
+      var scroll0 = box.scrollTop;
+      var started = false;
+      var units, rects, from, to, room, frame = 0;
+
+      var begin = function () {
+        started = true;
+        S.dragging = true;
+        units = Array.prototype.slice.call(list.querySelectorAll(".lb-li-unit:not(.lb-li-fixed)"));
+        rects = units.map(function (node) { return node.getBoundingClientRect(); });
+        from = units.indexOf(unit);
+        to = from;
+        var gap = units.length > 1 ? Math.max(0, rects[1].top - rects[0].bottom) : 0;
+        room = rects[from].height + gap;
+        unit.classList.add("lb-li-lifted");
+        list.classList.add("lb-list-dragging");
+        try { unit.setPointerCapture(pointer); } catch (error) { /* not capturable */ }
+      };
+
+      var place = function () {
+        var scrolled = box.scrollTop - scroll0;
+        var moved = lastY - startY + scrolled;
+        unit.style.transform = "translateY(" + moved + "px)";
+        var middle = rects[from].top + rects[from].height / 2 + moved;
+        var target = from;
+        rects.forEach(function (rect, index) {
+          var mid = rect.top + rect.height / 2;
+          if (index < from && middle < mid) { target = Math.min(target, index); }
+          if (index > from && middle > mid) { target = Math.max(target, index); }
+        });
+        to = target;
+        units.forEach(function (other, index) {
+          if (index === from) { return; }
+          var shift = (from < to && index > from && index <= to) ? -room
+            : ((from > to && index >= to && index < from) ? room : 0);
+          other.style.transform = shift ? "translateY(" + shift + "px)" : "";
+        });
+      };
+
+      var edge = function () {
+        frame = 0;
+        if (!started) { return; }
+        var top = box === (document.scrollingElement || document.documentElement) ? 0 : box.getBoundingClientRect().top;
+        var bottom = box === (document.scrollingElement || document.documentElement)
+          ? window.innerHeight : box.getBoundingClientRect().bottom;
+        var speed = lastY < top + 48 ? -Math.ceil((top + 48 - lastY) / 4)
+          : (lastY > bottom - 48 ? Math.ceil((lastY - bottom + 48) / 4) : 0);
+        if (speed) {
+          var before = box.scrollTop;
+          box.scrollTop = before + speed;
+          if (box.scrollTop !== before) { place(); }
+          frame = window.requestAnimationFrame(edge);
+        }
+      };
+
+      var move = function (moveEvent) {
+        if (moveEvent.pointerId !== pointer) { return; }
+        lastY = moveEvent.clientY;
+        if (!started) {
+          if (Math.abs(lastY - startY) < 4) { return; }
+          begin();
+        }
+        moveEvent.preventDefault();
+        place();
+        if (!frame) { frame = window.requestAnimationFrame(edge); }
+      };
+
+      var end = function (endEvent) {
+        if (endEvent.pointerId !== pointer) { return; }
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", end, true);
+        window.removeEventListener("pointercancel", end, true);
+        if (frame) { window.cancelAnimationFrame(frame); }
+        if (!started) { return; }
+        S.dragging = false;
+        list.classList.remove("lb-list-dragging");
+        units.forEach(function (node) { node.style.transform = ""; });
+        unit.classList.remove("lb-li-lifted");
+        var keys = units.map(function (node) { return node.dataset.key; });
+        if (endEvent.type === "pointerup" && to !== from) {
+          keys.splice(to, 0, keys.splice(from, 1)[0]);
+          commitOrder(keys, unit.dataset.key);
+        } else {
+          renderRows(true);
+        }
+      };
+
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", end, true);
+      window.addEventListener("pointercancel", end, true);
+    });
   }
 
   /* The picture column is as wide as a card at rest is tall -- a card showing
@@ -3200,6 +3420,8 @@
     if (view === S.view) { return; }
     S.view = view;
     S.openRow = "";
+    S.reordering = false;
+    S.reorderFrom = "";
     if (view !== "list") { S.selecting = false; S.selected = {}; }
     if (persist) { send({ type: "view", value: view }); }
     renderHeader();
@@ -3211,6 +3433,7 @@
   function setSelecting(on) {
     S.selecting = !!on;
     S.selected = {};
+    if (S.selecting) { S.reordering = false; S.reorderFrom = ""; }
     if (S.selecting) {
       S.openRow = "";
       if (S.view !== "list") { setView("list", true); return; }
@@ -3239,19 +3462,33 @@
   function buildList() {
     var phases = listPhaseCount();
     var list = document.createElement("div");
-    list.className = "lb-list" + (S.selecting ? " lb-list-selecting" : "");
+    list.className = "lb-list" + (S.selecting ? " lb-list-selecting" : "") + (S.reordering ? " lb-list-reorder" : "");
     list.style.setProperty("--lb-list-cols", listColumns(phases, false));
     list.style.setProperty("--lb-list-cols-narrow", listColumns(phases, true));
+    if (S.reordering) {
+      list.appendChild(paragraph("Drag a LoRA by its \u2807 handle to move it, or use \u2191 \u2193 on the focused one. " +
+        "WanGP gets them in this order. Done when finished.", "lb-reorder-hint"));
+      wireReorder(list);
+    }
     list.appendChild(buildListHead(phases));
     S.rows.forEach(function (row) {
-      var open = !S.selecting && S.openRow === rowKey(row);
+      var open = !S.selecting && !S.reordering && S.openRow === rowKey(row);
       var holder = list;
       if (row.kind === "group") {
         holder = document.createElement("div");
         holder.className = "lb-li-group" + (open ? " lb-li-group-open" : "");
         list.appendChild(holder);
       }
-      holder.appendChild(buildListItem(row, open));
+      var item = buildListItem(row, open);
+      holder.appendChild(item);
+      if (S.reordering) {
+        // What moves: the line, or a group's whole block.
+        var unit = holder === list ? item : holder;
+        unit.classList.add("lb-li-unit");
+        unit.dataset.key = rowKey(row);
+        if (!movableRow(row)) { unit.classList.add("lb-li-fixed"); }
+        return;
+      }
       if (open) {
         var editor = document.createElement("div");
         editor.className = "lb-li-editor";
@@ -3272,7 +3509,7 @@
   }
 
   function listColumns(phases, narrow) {
-    var pick = S.selecting ? "30px " : "";
+    var pick = S.selecting || S.reordering ? "30px " : "";
     if (narrow) { return pick + "44px 40px minmax(0, 1fr) 18px"; }
     var cells = [];
     for (var i = 0; i < phases; i += 1) { cells.push("minmax(0, 1fr)"); }
@@ -3287,7 +3524,7 @@
     var head = document.createElement("div");
     head.className = "lb-li-head";
     head.setAttribute("aria-hidden", "true");
-    if (S.selecting) { head.appendChild(span("")); }
+    if (S.selecting || S.reordering) { head.appendChild(span("")); }
     head.appendChild(span("", "On"));
     head.appendChild(span(""));
     head.appendChild(span("", "LoRA"));
@@ -3297,6 +3534,23 @@
     }
     head.appendChild(span(""));
     return head;
+  }
+
+  function reorderGrip(row, key) {
+    if (!movableRow(row)) {
+      var fixed = span("lb-li-grip-none");
+      fixed.title = row.system_managed ? "WanGP placed this LoRA; it stays first" : "";
+      return fixed;
+    }
+    var grip = document.createElement("button");
+    grip.type = "button";
+    grip.className = "lb-li-grip";
+    grip.textContent = "\u2807";
+    grip.title = "Drag to move " + rowName(row) + " - or \u2191 \u2193";
+    grip.setAttribute("aria-label", "Move " + rowName(row) + ": up and down arrow keys");
+    grip.dataset.key = key;
+    grip.addEventListener("keydown", onGripKey);
+    return grip;
   }
 
   function buildListItem(row, open) {
@@ -3310,6 +3564,7 @@
     item.dataset.key = key;
 
     if (S.selecting) { item.appendChild(pickBox(row, key, picked)); }
+    if (S.reordering) { item.appendChild(reorderGrip(row, key)); }
     item.appendChild(powerSwitch(row));
 
     var thumb = document.createElement("div");
@@ -3353,14 +3608,21 @@
     main.appendChild(cells);
     item.appendChild(main);
 
-    var chevron = span("lb-li-chev", S.selecting ? "" : open ? "▴" : "▾");
+    var chevron = span("lb-li-chev", S.selecting || S.reordering ? "" : open ? "▴" : "▾");
     chevron.setAttribute("aria-hidden", "true");
     item.appendChild(chevron);
 
     item.addEventListener("click", function () {
+      if (S.reordering) { return; }
       if (S.selecting) { togglePicked(key); return; }
       toggleOpenRow(key);
     });
+    if (S.reordering) {
+      // Only the handle takes the keyboard: nothing else here does anything now.
+      item.querySelectorAll("button, input, select").forEach(function (control) {
+        if (!control.classList.contains("lb-li-grip")) { control.tabIndex = -1; }
+      });
+    }
     item.__lbPaint = function (next) { paintPhaseCells(cells, next); };
     item.__lbPaint(row);
     return item;
@@ -5899,6 +6161,73 @@
     return cmp.order;
   }
 
+  /* The group a row is shown in: the right side's, where it has the LoRA --
+     the side you edit -- else the left's. */
+  function cmpGroupOf(row) {
+    if (row.right) { return row.right.group || ""; }
+    return (row.left && row.left.group) || "";
+  }
+
+  /* ``rows`` with each group's rows moved up to its first one. */
+  function cmpKeepGroupsTogether(rows) {
+    var out = [];
+    var done = {};
+    rows.forEach(function (row) {
+      var letter = cmpGroupOf(row);
+      if (!letter) { out.push(row); return; }
+      if (done[letter]) { return; }
+      done[letter] = true;
+      rows.forEach(function (other) { if (cmpGroupOf(other) === letter) { out.push(other); } });
+    });
+    return out;
+  }
+
+  /* A group's frame: its letter, what kind of group it is, and how many of
+     the LoRAs here are in it -- its rows go inside. */
+  function cmpGroupFrame(view, letter, rows) {
+    var members = rows.filter(function (row) { return cmpGroupOf(row) === letter; });
+    var sample = members.map(function (row) { return row.right || row.left; })[0] || {};
+    var frame = document.createElement("div");
+    frame.className = "lb-cmp-group";
+    frame.dataset.group = letter;
+    frame.setAttribute("role", "group");
+    var head = document.createElement("div");
+    head.className = "lb-cmp-group-head";
+    head.appendChild(span("lb-cmp-group-letter", letter));
+    var title = sample.shrunk ? "Shrunk group " + letter : "Group " + letter;
+    head.appendChild(span("lb-cmp-group-title", title));
+    var words = [members.length + (members.length === 1 ? " LoRA" : " LoRAs")];
+    var tracks = {};
+    members.forEach(function (row) {
+      var link = (row.right && row.right.link) || "";
+      if (link) { tracks[link.split("|")[1]] = true; }
+    });
+    if (sample.shrunk) {
+      words.push("shrunk into one file");
+    } else {
+      if (sample.baked) { words.push("baked into one file"); }
+      words.push(tracks.picture || tracks.sound ? "a strength for picture, one for sound" : "one strength for all");
+    }
+    if (members.some(function (row) { return row.right && row.right.link; }) && view.right.recipe) {
+      words.push("change one, they all change");
+    }
+    // Where the other side groups these LoRAs otherwise, say so.
+    var side = members.some(function (row) { return row.right; }) ? "left" : "right";
+    if (view[side].recipe) {
+      var there = members.filter(function (row) { return row[side] && row[side].group; });
+      if (!there.length) {
+        words.push("not grouped on the " + side);
+      } else if (there.some(function (row) { return row[side].group !== letter; }) || there.length < members.length) {
+        words.push("grouped differently on the " + side);
+      }
+    }
+    var detail = span("lb-cmp-group-detail", words.join(" · "));
+    head.appendChild(detail);
+    frame.setAttribute("aria-label", title + ": " + words.join(", "));
+    frame.appendChild(head);
+    return frame;
+  }
+
   function paintCmpRows() {
     var cmp = S.cmp;
     var view = S.compareView;
@@ -5913,15 +6242,46 @@
       return order.rank[row.key] || { index: 1e6, changed: true };
     };
     rows.sort(function (a, b) { return place(a).index - place(b).index; });
-    var changed = rows.filter(function (row) { return place(row).changed; });
-    var same = rows.filter(function (row) { return !place(row).changed; });
+    // A group's LoRAs stay together, where its first one is, and on the side
+    // of the divider any one of them puts it: they change together.
+    rows = cmpKeepGroupsTogether(rows);
+    var groupChanged = {};
+    rows.forEach(function (row) {
+      var letter = cmpGroupOf(row);
+      if (letter && place(row).changed) { groupChanged[letter] = true; }
+    });
+    var differs = function (row) {
+      var letter = cmpGroupOf(row);
+      return letter ? !!groupChanged[letter] : place(row).changed;
+    };
+    var changed = rows.filter(differs);
+    var same = rows.filter(function (row) { return !differs(row); });
     var prompt = cmpPromptRow(view);
     var put = function (node) {
       holder.appendChild(node);
       if (node === prompt) { cmpFitPrompt(prompt); }
     };
+    // Each run of one group's rows goes in a frame of its own.
+    var putRows = function (list) {
+      var frame = null;
+      var framed = "";
+      list.forEach(function (row) {
+        var letter = cmpGroupOf(row);
+        if (!letter) {
+          framed = "";
+          put(cmpRow(view, row));
+          return;
+        }
+        if (letter !== framed) {
+          frame = cmpGroupFrame(view, letter, rows);
+          holder.appendChild(frame);
+          framed = letter;
+        }
+        frame.appendChild(cmpRow(view, row));
+      });
+    };
     if (prompt && order.prompt) { put(prompt); }
-    changed.forEach(function (row) { put(cmpRow(view, row)); });
+    putRows(changed);
     var restCount = same.length + (prompt && !order.prompt ? 1 : 0);
     if (restCount && (changed.length || (prompt && order.prompt))) {
       var divider = document.createElement("div");
@@ -5932,7 +6292,7 @@
       holder.appendChild(divider);
     }
     if (prompt && !order.prompt) { put(prompt); }
-    same.forEach(function (row) { put(cmpRow(view, row)); });
+    putRows(same);
     if (!rows.length) {
       holder.appendChild(paragraph(view.left.recipe || view.right.recipe
         ? "Neither recipe has a LoRA." : "Nothing to compare yet.", "lb-cmp-empty"));
@@ -6188,7 +6548,9 @@
     if (words.length) {
       var tags = document.createElement("div");
       tags.className = "lb-cmp-tags";
-      words.forEach(function (word) { tags.appendChild(span("lb-cmp-tag", word)); });
+      words.forEach(function (word) {
+        tags.appendChild(span("lb-cmp-tag" + (/^(Group|Shrunk) /.test(word) ? " lb-cmp-tag-group" : ""), word));
+      });
       cell.appendChild(tags);
     }
     return cell;

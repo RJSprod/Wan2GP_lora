@@ -529,6 +529,23 @@ WHY IT TOOK FOUR ROUNDS
     ".pastel-row td *" sets every text colour dark, so buttons on pastel rows
     get a light background of their own.
 
+    Load settings made the page jump (to the top, for a user loading task
+    after task). fill_inputs refills the whole form: for a moment the form
+    column is short, the page is no taller than the other column, and the
+    browser clamps the scroll; the history list (its outputs include the
+    listing) is redrawn too, and a new .lbh box starts at scrollTop 0 -- the
+    list scrolls on its own past 650px. queue_history.js holdPlace() runs
+    from the button's click, before the action is sent: each <tbody> carries
+    data-uid, the clicked row's viewport top is noted, body.style.minHeight is
+    pinned to the page's scrollHeight so the page cannot get shorter, and a
+    requestAnimationFrame loop first puts the list box's scrollTop back, then
+    moves the page (the nearest scrolling box around the list) by however far
+    the row moved. It runs until 1.5 s after its last correction (at least
+    10 s, at most 20 s); wheel, touchstart, keydown or pointerdown let go at
+    once. Queue again and Remove hold the same way (Remove holds the row
+    after, else before, the removed one). Chrome's scroll anchoring cannot
+    help here: the content that changes is beside the list, not above it.
+
 
 --------------------------------------------------------------------------------
 4. THE DIAGNOSTIC THAT FOUND IT
@@ -656,6 +673,32 @@ ALWAYS RUN THE NEGATIVE TEST
   value], ...]} -> schedule.set_step_values, so a 30-step drag is one write;
   what is still unsent is merged by key, so a second drag before the first is
   sent loses nothing.
+
+  Reorder (the list view) sends {type: "reorder", order: [row keys]} with
+  the panel's row keys -- "g:" + letter for a group, else the LoRA the row
+  comes from (sourceId: a visual/sound copy is its LoRA's row). sm.reorder
+  maps every user entry (Stack.user_entries: on ones and #lora_off ones in
+  place) to its row with sm.row_key, and writes the entries back grouped by
+  row in the new order with set_user_entries: tokens, #lora_off places,
+  group/weight lines and a LoRA's two halves all move with their row, and
+  the system side (left of "|") is never touched. A row the order leaves out
+  stays after the row it followed and unknown keys are ignored, so a stale
+  order loses nothing; the same order writes nothing. The panel reorders its
+  rows at once (commitOrder) and the payload that follows confirms. Reorder
+  is off while a list line or the full-screen sheet is open; from Cards it
+  shows the list (S.reorderFrom) without saving the view. Drag: pointer
+  events with a 4px threshold, from the grip only for touch (the rest of a
+  line pans the page); the lifted line follows with translateY, the others
+  shift by its height, S.dragging stops payload redraws mid-drag, and the
+  page auto-scrolls within 48px of the viewport's edges.
+
+  Groups in compare: rows are sorted as before, then cmpKeepGroupsTogether
+  moves each group's rows up to its first (the right side's letter, else the
+  left's), and a group is "changed" when any member is, so it never splits
+  across the divider. Each run of a group's rows goes inside a
+  div.lb-cmp-group (role=group, aria-label) whose head says the letter, Group
+  or Shrunk group, the member count, the kind (one strength / picture and
+  sound / baked / shrunk) and whether the other side groups them otherwise.
 
   The compare view reads WanGP's image/video gallery from the state it hands
   every handler: gen["file_list"] and gen["file_settings_list"] side by side,

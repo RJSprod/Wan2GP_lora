@@ -1594,6 +1594,15 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                 return sm.remove_group(stack, letter)
             return self._remove(instance, stack, files, normalize_id(action.get("id")))
 
+        if kind == "reorder":
+            # The panel's rows, dragged into another order: WanGP gets its
+            # LoRAs and their multipliers in that order.
+            order = action.get("order")
+            if not isinstance(order, list):
+                return False
+            return sm.reorder(stack, [str(key) for key in order[:500]],
+                              self._stack_files(instance, inventory).known)
+
         if kind == "remove_double":
             lora_id = normalize_id(action.get("id"))
             kept = [double for double in stack.doubles if double.id != lora_id]

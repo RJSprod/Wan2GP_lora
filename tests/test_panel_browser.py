@@ -3203,3 +3203,382 @@ class TestCompareInTheBrowser:
             close_compare(page)
             page.set_viewport_size({"width": 1100, "height": 1000})
             settle(page, 300)
+
+
+# ------------------------------------------------------------------ groups in compare
+
+#: lora_02 to lora_04 a group on both sides; lora_05 joins it on the right.
+COMPARE_GROUP = "\n#lora_group A lora_02.safetensors\n#lora_group A lora_03.safetensors\n#lora_group A lora_04.safetensors"
+COMPARE_GROUP_GALLERY = [
+    ("one.webm", ["lora_01", "lora_02", "lora_03", "lora_04", "lora_05", "lora_06"],
+     "0.7 0.5 0.5 0.5 0.6 0.3" + COMPARE_GROUP),
+    ("two.webm", ["lora_01", "lora_02", "lora_03", "lora_04", "lora_05", "lora_06"],
+     "0.7 0.8 0.8 0.8 0.6 0.4" + COMPARE_GROUP),
+]
+
+
+@pytest.fixture(scope="module")
+def compare_groups_panel(chromium, tmp_path_factory):
+    root = tmp_path_factory.mktemp("browser-compare-groups")
+    state = dict(STATE)
+    state["gen"] = {
+        "file_list": [str(root / "out" / name) for name, _, _ in COMPARE_GROUP_GALLERY],
+        "file_settings_list": [_settings(names, text, "a fox") for _, names, text in COMPARE_GROUP_GALLERY],
+        "selected": 0,
+        "last_selected": False,
+    }
+    host = _Host(root, view="list", state=state)
+    host.steps = 8
+    host.served_root = str(root)
+    for name, _, _ in COMPARE_GROUP_GALLERY:
+        _video(root / "out" / name)
+    with _open_panel(chromium, host) as opened:
+        yield opened
+
+
+class TestGroupsInCompare:
+    """A group's LoRAs sit together in a frame that says it is a group."""
+
+    def test_a_group_is_framed_with_its_letter_and_what_it_is(self, compare_groups_panel):
+        page, _, problems = compare_groups_panel
+        try:
+            open_compare(page)
+            frames = page.locator(".lb-cmp-group")
+            assert frames.count() == 1
+            frame = page.locator('.lb-cmp-group[data-group="A"]')
+            assert frame.get_attribute("role") == "group"
+            assert frame.locator(".lb-cmp-group-letter").inner_text() == "A"
+            assert frame.locator(".lb-cmp-group-title").inner_text() == "Group A"
+            detail = frame.locator(".lb-cmp-group-detail").inner_text()
+            assert "3 LoRAs" in detail and "one strength for all" in detail
+            assert frame.get_attribute("aria-label").startswith("Group A: 3 LoRAs")
+            # Its members, and nothing else, inside it, one after another.
+            assert frame.locator(".lb-cmp-name").all_inner_texts() == [
+                "lora_02.safetensors", "lora_03.safetensors", "lora_04.safetensors"]
+            for name in ("lora_01", "lora_05", "lora_06"):
+                assert cmp_row(page, name).evaluate("row => !row.closest('.lb-cmp-group')")
+            # Every member changed, so the group is with what differs, ahead
+            # of lora_01, which did not; lora_06 did too.
+            names = page.locator(".lb-cmp-rows .lb-cmp-name").all_inner_texts()
+            assert names.index("lora_04.safetensors") < names.index("lora_01.safetensors")
+            # The frame stands out from a plain row, and its tag is the
+            # group's colour.
+            edge = frame.evaluate("node => parseFloat(getComputedStyle(node).borderLeftWidth)")
+            assert edge >= 3
+            tags = frame.locator(".lb-cmp-tag-group")
+            if tags.count():
+                assert tags.first.inner_text().startswith(("Group", "Shrunk"))
+            assert problems == []
+        finally:
+            close_compare(page)
+
+    def test_the_frame_fits_a_phone(self, compare_groups_panel):
+        page, _, problems = compare_groups_panel
+        page.set_viewport_size({"width": 400, "height": 900})
+        try:
+            settle(page, 300)
+            open_compare(page)
+            frame = page.locator(".lb-cmp-group").bounding_box()
+            rows = page.locator(".lb-cmp-rows").bounding_box()
+            assert frame["x"] >= rows["x"] and frame["x"] + frame["width"] <= rows["x"] + rows["width"] + 1
+            assert page.evaluate("""() => {
+              const rows = document.querySelector('.lb-cmp-rows');
+              return rows.scrollWidth <= rows.clientWidth + 1;
+            }""")
+            assert problems == []
+        finally:
+            close_compare(page)
+            page.set_viewport_size({"width": 1100, "height": 1000})
+            settle(page, 300)
+
+
+# ------------------------------------------------------------------ reordering
+
+#: One LoRA WanGP manages, left of the bar, then the user's: a group of two
+#: among three others, one of them scheduled.
+REORDER_SELECTED = ["lora_09.safetensors", "lora_01.safetensors", "lora_02.safetensors",
+                    "lora_03.safetensors", "lora_04.safetensors", "lora_05.safetensors"]
+REORDER_MULTIPLIERS = ("1;1|0.71;0.71 0.5;0.5 0.6;0.6 0.6;0.6 1,0.8,0.4,0"
+                       "\n#lora_group A lora_03.safetensors\n#lora_group A lora_04.safetensors")
+
+
+@pytest.fixture(scope="module")
+def reorder_panel(chromium, tmp_path_factory):
+    host = _Host(tmp_path_factory.mktemp("browser-reorder"), view="list")
+    host.steps = 4
+    host.selected = list(REORDER_SELECTED)
+    host.multipliers = REORDER_MULTIPLIERS
+    with _open_panel(chromium, host) as opened:
+        yield opened
+
+
+def reset_reorder(page, host, view="list"):
+    host.plugin._metadata.set_stack_view(view)
+    host.selected = list(REORDER_SELECTED)
+    host.multipliers = REORDER_MULTIPLIERS
+    page.reload()
+    page.wait_for_selector(".lb-row, .lb-li", timeout=15000)
+    settle(page, 500)
+
+
+def units(page):
+    return page.evaluate("() => [...document.querySelectorAll('.lb-li-unit')].map(unit => unit.dataset.key)")
+
+
+def tokens_of(host):
+    """Each of the user's LoRAs and its multiplier, as WanGP has them."""
+    first = host.multipliers.split("\n")[0]
+    user = first.split("|", 1)[1].split()
+    return list(zip(host.selected[1:], user))
+
+
+def drag_unit(page, key, onto):
+    """Drag ``key``'s line by its body to just above ``onto``'s."""
+    source = page.locator(f'.lb-li-unit[data-key="{key}"]').bounding_box()
+    target = page.locator(f'.lb-li-unit[data-key="{onto}"]').bounding_box()
+    x, y = source["x"] + 220, source["y"] + source["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    end = target["y"] + 6
+    for step in range(1, 21):
+        page.mouse.move(x, y + (end - y) * step / 20)
+        page.wait_for_timeout(16)
+    page.mouse.up()
+    settle(page, 900)
+
+
+class TestReorderingInTheBrowser:
+    """Reorder turns the collapsed list into one that drags; an open LoRA
+    has to be closed first."""
+
+    def test_an_open_line_must_be_closed_first(self, reorder_panel):
+        page, host, problems = reorder_panel
+        reset_reorder(page, host)
+        button = page.locator('[data-lb="reorder"]')
+        assert button.is_enabled() and button.inner_text() == "Reorder"
+        line(page, "lora_01.safetensors").locator(".lb-li-name").click()
+        settle(page, 300)
+        assert page.locator(".lb-li-editor").count() == 1
+        assert button.is_disabled()
+        assert button.get_attribute("title") == "Close the open LoRA to reorder the stack"
+        page.locator(".lb-li-editor button.lb-done").click()
+        settle(page, 300)
+        assert button.is_enabled()
+        assert problems == []
+
+    def test_reorder_lists_one_handle_per_row_and_none_for_wangps_own(self, reorder_panel):
+        page, host, problems = reorder_panel
+        reset_reorder(page, host)
+        page.locator('[data-lb="reorder"]').click()
+        settle(page, 400)
+        button = page.locator('[data-lb="reorder"]')
+        assert button.inner_text() == "Done" and button.get_attribute("aria-pressed") == "true"
+        assert page.locator(".lb-list-reorder").count() == 1
+        assert page.locator(".lb-reorder-hint").is_visible()
+        assert units(page) == ["lora_09.safetensors", "lora_01.safetensors", "lora_02.safetensors",
+                               "g:A", "lora_05.safetensors"]
+        # The group is one line: its members are not listed apart.
+        assert page.locator(".lb-li-unit .lb-li-members, .lb-li-unit .lb-li-member").count() == 0
+        # WanGP's own stays where it is: no handle.
+        fixed = page.locator('.lb-li-unit[data-key="lora_09.safetensors"]')
+        assert "lb-li-fixed" in fixed.get_attribute("class")
+        assert fixed.locator("button.lb-li-grip").count() == 0
+        assert page.locator("button.lb-li-grip").count() == 4
+        # The first handle has the keyboard; a line's name opens nothing.
+        assert page.evaluate("() => document.activeElement.dataset.key") == "lora_01.safetensors"
+        line(page, "lora_02.safetensors").locator(".lb-li-name").click(force=True)
+        settle(page, 300)
+        assert page.locator(".lb-li-editor").count() == 0
+        assert problems == []
+
+    def test_a_drag_puts_the_lora_where_it_is_dropped_with_its_multiplier(self, reorder_panel):
+        page, host, problems = reorder_panel
+        reset_reorder(page, host)
+        before = dict(tokens_of(host))
+        page.locator('[data-lb="reorder"]').click()
+        settle(page, 400)
+        drag_unit(page, "lora_05.safetensors", "lora_01.safetensors")
+        assert units(page) == ["lora_09.safetensors", "lora_05.safetensors", "lora_01.safetensors",
+                               "lora_02.safetensors", "g:A"]
+        assert host.selected == ["lora_09.safetensors", "lora_05.safetensors", "lora_01.safetensors",
+                                 "lora_02.safetensors", "lora_03.safetensors", "lora_04.safetensors"]
+        # Every LoRA kept its multiplier, the group its lines, WanGP's own
+        # its place left of the bar.
+        assert dict(tokens_of(host)) == before
+        assert host.multipliers.split("|")[0] == "1;1"
+        assert "#lora_group A lora_03.safetensors\n#lora_group A lora_04.safetensors" in host.multipliers
+        # Still reordering, ready for the next.
+        assert page.locator(".lb-list-reorder").count() == 1
+        assert problems == []
+
+    def test_the_arrow_keys_move_the_focused_lora_and_escape_ends(self, reorder_panel):
+        page, host, problems = reorder_panel
+        reset_reorder(page, host)
+        page.locator('[data-lb="reorder"]').click()
+        settle(page, 400)
+        page.keyboard.press("ArrowDown")
+        settle(page, 700)
+        assert units(page)[1:3] == ["lora_02.safetensors", "lora_01.safetensors"]
+        assert host.selected[1:3] == ["lora_02.safetensors", "lora_01.safetensors"]
+        assert page.evaluate("() => document.activeElement.dataset.key") == "lora_01.safetensors"
+        # The group moves whole, and past the end it goes nowhere.
+        page.locator('.lb-li-grip[data-key="g:A"]').focus()
+        page.keyboard.press("ArrowUp")
+        settle(page, 700)
+        assert host.selected[1:] == ["lora_02.safetensors", "lora_03.safetensors", "lora_04.safetensors",
+                                     "lora_01.safetensors", "lora_05.safetensors"]
+        page.locator('.lb-li-grip[data-key="lora_05.safetensors"]').focus()
+        before = host.multipliers
+        page.keyboard.press("ArrowDown")
+        settle(page, 500)
+        assert host.multipliers == before
+        page.keyboard.press("Escape")
+        settle(page, 400)
+        assert page.locator(".lb-list-reorder").count() == 0
+        assert page.locator('[data-lb="reorder"]').inner_text() == "Reorder"
+        assert problems == []
+
+    def test_from_cards_it_shows_the_list_and_done_brings_the_cards_back(self, reorder_panel):
+        page, host, problems = reorder_panel
+        reset_reorder(page, host, view="cards")
+        try:
+            assert page.locator(".lb-row").count() > 0
+            page.locator('[data-lb="reorder"]').click()
+            settle(page, 400)
+            assert page.locator(".lb-list-reorder").count() == 1
+            page.keyboard.press("ArrowDown")
+            settle(page, 700)
+            assert host.selected[1:3] == ["lora_02.safetensors", "lora_01.safetensors"]
+            page.locator('[data-lb="reorder"]').click()
+            settle(page, 500)
+            assert page.locator(".lb-li").count() == 0 and page.locator(".lb-row").count() > 0
+            # Cards are still the view WanGP remembers.
+            assert host.plugin._metadata.stack_view == "cards"
+            assert problems == []
+        finally:
+            reset_reorder(page, host)
+
+    def test_reordering_fits_a_phone(self, reorder_panel):
+        page, host, problems = reorder_panel
+        page.set_viewport_size({"width": 400, "height": 900})
+        try:
+            reset_reorder(page, host)
+            page.locator('[data-lb="reorder"]').click()
+            settle(page, 400)
+            assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+            for grip in page.locator("button.lb-li-grip").all():
+                box = grip.bounding_box()
+                assert box["width"] >= 28 and box["height"] >= 40
+            assert page.evaluate("getComputedStyle(document.querySelector('button.lb-li-grip')).touchAction") == "none"
+            assert problems == []
+        finally:
+            page.set_viewport_size({"width": 1100, "height": 1000})
+            reset_reorder(page, host)
+
+
+# ------------------------------------------------------------------ queue history
+
+from . import test_queue_history as qh_tests  # noqa: E402
+
+qh = qh_tests.qh
+
+#: A stand-in for WanGP's page: the form in one column, the queue and its
+#: history in the other.  Load settings refills the form, which is gone for a
+#: moment -- the page as short as the other column -- and comes back.
+HISTORY_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<style>body { margin: 0; font: 14px sans-serif; } main { display: flex; align-items: flex-start; }
+#form { flex: 1; height: 3000px; background: #eee; } #side { flex: 1; }
+#gallery { height: 500px; background: #ddd; } .lbh tbody.lbh-entry td { padding: 18px 4px; }</style></head>
+<body><main><div id="form">the form</div>
+<div id="side"><div id="gallery">output</div><div id="lbh_list_t">__LIST__</div></div></main>
+<div id="lbh_action_t" hidden><textarea></textarea></div>
+<div id="lbh_action_btn_t" hidden><button>go</button></div>
+<div id="lbh_setup_btn_t" hidden><button>setup</button></div>
+<script>
+window.sent = [];
+document.querySelector('#lbh_action_btn_t button').addEventListener('click', () => {
+  const request = JSON.parse(document.querySelector('#lbh_action_t textarea').value);
+  window.sent.push(request.action);
+  if (request.action !== 'load') { return; }
+  // The form is rebuilt: away for a moment, then back; the list redrawn.
+  setTimeout(() => {
+    const form = document.getElementById('form');
+    form.style.height = '0px';
+    const list = document.getElementById('lbh_list_t');
+    list.innerHTML = list.innerHTML;
+    setTimeout(() => { form.style.height = '3000px'; }, 300);
+  }, 120);
+});
+</script>
+<script>__SCRIPT__</script></body></html>"""
+
+
+@pytest.fixture(scope="module")
+def history_page(chromium, tmp_path_factory):
+    history = qh.QueueHistory(str(tmp_path_factory.mktemp("history")), describe=lambda model_type: "LTX-2")
+    history.observe({"queue": [qh_tests.make_task(index, f"task {index}") for index in range(1, 7)],
+                     "file_list": [], "in_progress": False})
+    script = _asset("queue_history.js")
+    for placeholder, value in {"__NS__": "ns", "__LIST_ID__": "lbh_list_t", "__ACTION_ID__": "lbh_action_t",
+                               "__ACTION_BTN__": "lbh_action_btn_t", "__SETUP_BTN__": "lbh_setup_btn_t"}.items():
+        script = script.replace(placeholder, value)
+    html = HISTORY_PAGE.replace("__LIST__", qh.render(history.entries(), "ns")).replace("__SCRIPT__", script)
+    page = chromium.new_page(viewport={"width": 1100, "height": 700})
+    problems = []
+    page.on("pageerror", lambda error: problems.append(str(error)))
+    page.set_content(html)
+    try:
+        yield page, history, problems
+    finally:
+        page.close()
+
+
+def row_top_during(page, uid, ms):
+    """The lowest and highest the row's top went, frame by frame, for ``ms``."""
+    return page.evaluate("""([uid, ms]) => new Promise(done => {
+      const seen = [];
+      const end = performance.now() + ms;
+      const look = () => {
+        const row = document.querySelector(`tbody.lbh-entry[data-uid="${uid}"]`);
+        if (row) { seen.push(row.getBoundingClientRect().top); }
+        if (performance.now() < end) { requestAnimationFrame(look); } else { done([Math.min(...seen), Math.max(...seen)]); }
+      };
+      requestAnimationFrame(look);
+    })""", [uid, ms])
+
+
+class TestQueueHistoryKeepsItsPlace:
+    def test_load_settings_leaves_the_row_where_it_was(self, history_page):
+        page, history, problems = history_page
+        uids = [entry["uid"] for entry in history.entries()]
+        # The list is long enough to scroll on its own, and is scrolled: a
+        # redraw starts it at its top.
+        assert page.evaluate("() => { const list = document.querySelector('.lbh'); "
+                             "return list.scrollHeight > list.clientHeight; }")
+        page.evaluate("() => { window.scrollTo(0, 300); document.querySelector('.lbh').scrollTop = 90; }")
+        for uid in uids[1:4]:
+            row = page.locator(f'tbody.lbh-entry[data-uid="{uid}"]')
+            row.locator("button.lbh-load").scroll_into_view_if_needed()
+            top = row.bounding_box()["y"]
+            row.locator("button.lbh-load").click()
+            low, high = row_top_during(page, uid, 1200)
+            assert abs(low - top) <= 1 and abs(high - top) <= 1
+        assert page.evaluate("() => window.sent.filter(action => action === 'load').length") == 3
+        assert problems == []
+
+    def test_scrolling_yourself_lets_go(self, history_page):
+        page, history, problems = history_page
+        uid = history.entries()[2]["uid"]
+        page.evaluate("() => window.scrollTo(0, 300)")
+        page.locator(f'tbody.lbh-entry[data-uid="{uid}"] button.lbh-load').click()
+        settle(page, 600)
+        assert page.evaluate("() => document.body.style.minHeight") != ""
+        page.mouse.move(500, 300)
+        page.mouse.wheel(0, -400)
+        settle(page, 200)
+        assert page.evaluate("() => document.body.style.minHeight") == ""
+        # Nothing pulls the page back any more.
+        page.evaluate("() => window.scrollTo(0, 120)")
+        settle(page, 400)
+        assert page.evaluate("() => window.scrollY") == 120
+        assert problems == []
