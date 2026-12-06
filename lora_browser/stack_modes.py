@@ -1265,3 +1265,42 @@ def _member(row: dict | None, lora_id: str, stack, describe) -> dict:
         "enabled": row.get("enabled", True),
         "skipped": lora_id in stack.skipped(),
     }
+
+
+def row_key(lora_id: str, found: dict[str, Group], known_ids=()) -> str:
+    """The panel's row an entry is shown in, as the panel names it: ``g:`` and
+    a group's letter, or the LoRA the entry comes from -- a built copy and a
+    sound half are their LoRA's row."""
+    for group in found.values():
+        if group.holds(lora_id):
+            return f"g:{group.letter}"
+    return source_of(lora_id, known_ids)[0]
+
+
+def reorder(stack, order, known_ids=()) -> bool:
+    """Put the user's rows in ``order``: row keys as ``row_key`` names them.
+
+    A row moves whole -- a group's files and members, a LoRA's two halves --
+    and its entries keep their own order and values; a switched-off one keeps
+    its place among them.  A row the order leaves out stays after the row it
+    followed, and keys of no row are ignored, so a stale order never loses a
+    LoRA.  WanGP's own LoRAs, left of the bar, are not the user's to move.
+    """
+    entries = stack.user_entries()
+    if len(entries) < 2:
+        return False
+    found = groups(stack)
+    keys = [row_key(entry[0], found, known_ids) for entry in entries]
+    current = list(dict.fromkeys(keys))
+    wanted = [key for key in dict.fromkeys(str(key) for key in (order or [])) if key in current]
+    result = list(wanted)
+    for index, key in enumerate(current):
+        if key in result:
+            continue
+        before = current[index - 1] if index else None
+        result.insert(result.index(before) + 1 if before in result else 0, key)
+    moved = [entry for key in result for entry, own in zip(entries, keys) if own == key]
+    if [entry[0] for entry in moved] == [entry[0] for entry in entries]:
+        return False
+    stack.set_user_entries(moved)
+    return True

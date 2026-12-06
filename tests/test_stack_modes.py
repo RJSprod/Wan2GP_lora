@@ -448,3 +448,54 @@ def test_fold_rows_of_separate_strengths():
     assert group["separate"] and group["id"] == PV and group["sound_track"]["id"] == PS
     assert [member["entries"] for member in group["members"]] == [[PV, PS], [QV, QS], [RS]]
     assert [member["member_mode"] for member in group["members"]] == ["normal", "normal", "audio"]
+
+
+# ------------------------------------------------------------------ order
+
+
+def test_reorder_moves_loras_with_their_multipliers():
+    s = stack(["x.safetensors", "a.safetensors", "y.safetensors"], "1 0.5;0.2 0,0.5,1")
+    assert sm.reorder(s, ["y.safetensors", "x.safetensors", "a.safetensors"])
+    assert native(s) == (["y.safetensors", "x.safetensors", "a.safetensors"], "0,0.5,1 1 0.5;0.2")
+    # Already in that order: nothing to write.
+    assert not sm.reorder(s, ["y.safetensors", "x.safetensors", "a.safetensors"])
+
+
+def test_reorder_moves_a_group_whole():
+    lines = "\n#lora_group A b.safetensors\n#lora_group A c.safetensors"
+    s = stack(["a.safetensors", "b.safetensors", "c.safetensors", "d.safetensors"], "0.1 0.2 0.3 0.4" + lines)
+    assert sm.row_key("c.safetensors", sm.groups(s)) == "g:A"
+    assert sm.reorder(s, ["d.safetensors", "g:A", "a.safetensors"])
+    assert native(s) == (["d.safetensors", "b.safetensors", "c.safetensors", "a.safetensors"],
+                         "0.4 0.2 0.3 0.1" + lines)
+
+
+def test_reorder_moves_both_halves_of_a_lora():
+    s = stack(["x.safetensors", PV, PS], "1 0.8 0.3")
+    assert sm.row_key(PS, sm.groups(s), KNOWN) == "p.safetensors"
+    assert sm.reorder(s, ["p.safetensors", "x.safetensors"], KNOWN)
+    assert native(s) == ([PV, PS, "x.safetensors"], "0.8 0.3 1")
+
+
+def test_reorder_carries_a_switched_off_lora_to_its_new_place():
+    s = stack(["x.safetensors", "y.safetensors"], "1 0.3\n#lora_off 1 0.5;0.2 b.safetensors")
+    assert sm.reorder(s, ["b.safetensors", "y.safetensors", "x.safetensors"])
+    assert native(s) == (["y.safetensors", "x.safetensors"], "0.3 1\n#lora_off 0 0.5;0.2 b.safetensors")
+
+
+def test_reorder_leaves_wangps_own_loras_where_they_are():
+    s = stack(["s.safetensors", "x.safetensors", "y.safetensors"], "1;1|0.5 0.3")
+    assert sm.reorder(s, ["s.safetensors", "y.safetensors", "x.safetensors"])
+    assert native(s) == (["s.safetensors", "y.safetensors", "x.safetensors"], "1;1|0.3 0.5")
+    # Moving the one left of the bar asks for nothing that can happen.
+    assert not sm.reorder(s, ["s.safetensors"])
+
+
+def test_a_stale_order_loses_no_lora():
+    s = stack(["w.safetensors", "x.safetensors", "y.safetensors", "z.safetensors"], "1 2 3 4")
+    # x and y are not named, gone.safetensors is no row of this stack: x keeps
+    # following w, y keeps following x.
+    assert sm.reorder(s, ["z.safetensors", "gone.safetensors", "w.safetensors", "z.safetensors"])
+    assert native(s) == (["z.safetensors", "w.safetensors", "x.safetensors", "y.safetensors"], "4 1 2 3")
+    assert not sm.reorder(s, [])
+    assert not sm.reorder(stack(["x.safetensors"], "1"), ["x.safetensors"])

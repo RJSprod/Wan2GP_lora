@@ -529,6 +529,23 @@ WHY IT TOOK FOUR ROUNDS
     ".pastel-row td *" sets every text colour dark, so buttons on pastel rows
     get a light background of their own.
 
+    Load settings made the page jump (to the top, for a user loading task
+    after task). fill_inputs refills the whole form: for a moment the form
+    column is short, the page is no taller than the other column, and the
+    browser clamps the scroll; the history list (its outputs include the
+    listing) is redrawn too, and a new .lbh box starts at scrollTop 0 -- the
+    list scrolls on its own past 650px. queue_history.js holdPlace() runs
+    from the button's click, before the action is sent: each <tbody> carries
+    data-uid, the clicked row's viewport top is noted, body.style.minHeight is
+    pinned to the page's scrollHeight so the page cannot get shorter, and a
+    requestAnimationFrame loop first puts the list box's scrollTop back, then
+    moves the page (the nearest scrolling box around the list) by however far
+    the row moved. It runs until 1.5 s after its last correction (at least
+    10 s, at most 20 s); wheel, touchstart, keydown or pointerdown let go at
+    once. Queue again and Remove hold the same way (Remove holds the row
+    after, else before, the removed one). Chrome's scroll anchoring cannot
+    help here: the content that changes is beside the list, not above it.
+
 
 --------------------------------------------------------------------------------
 4. THE DIAGNOSTIC THAT FOUND IT
@@ -656,6 +673,41 @@ ALWAYS RUN THE NEGATIVE TEST
   value], ...]} -> schedule.set_step_values, so a 30-step drag is one write;
   what is still unsent is merged by key, so a second drag before the first is
   sent loses nothing.
+
+  Reordering (the list view) sends {type: "reorder", order: [row keys]}
+  with the panel's row keys -- "g:" + letter for a group, else the LoRA the
+  row comes from (sourceId: a visual/sound copy is its LoRA's row). sm.reorder
+  maps every user entry (Stack.user_entries: on ones and #lora_off ones in
+  place) to its row with sm.row_key, and writes the entries back grouped by
+  row in the new order with set_user_entries: tokens, #lora_off places,
+  group/weight lines and a LoRA's two halves all move with their row, and
+  the system side (left of "|") is never touched. A row the order leaves out
+  stays after the row it followed and unknown keys are ignored, so a stale
+  order loses nothing; the same order writes nothing. The panel reorders its
+  rows at once (commitOrder) and the payload that follows confirms.
+  There is no mode: canReorder() -- the list view, two or more movable rows,
+  no line open (a stale S.openRow does not count), no full screen, not
+  Select -- puts a button.lb-li-grip on each line, and rowsKey carries it so
+  opening or closing a line rebuilds with or without them. gripColumn()
+  keeps the 30px column (empty .lb-li-grip-none) while a line is open, so
+  nothing shifts. A drag starts only on a handle (pointer events, 4px
+  threshold, touch-action: none on the handle only); the lifted block
+  follows with translateY, the others shift by its height, S.dragging stops
+  payload redraws mid-drag, and the page auto-scrolls within 48px of the
+  viewport's edges. Moving up, the block's top edge passing a line's middle
+  decides; moving down, its bottom edge -- a group block with its member
+  lines is tall, and its middle is far from the handle. The click that ends
+  a drag lands on a rebuilt (detached) line, so line clicks within 400 ms of
+  a drag (S.draggedAt) open nothing; a click on a handle itself never opens
+  its line.
+
+  Groups in compare: rows are sorted as before, then cmpKeepGroupsTogether
+  moves each group's rows up to its first (the right side's letter, else the
+  left's), and a group is "changed" when any member is, so it never splits
+  across the divider. Each run of a group's rows goes inside a
+  div.lb-cmp-group (role=group, aria-label) whose head says the letter, Group
+  or Shrunk group, the member count, the kind (one strength / picture and
+  sound / baked / shrunk) and whether the other side groups them otherwise.
 
   The compare view reads WanGP's image/video gallery from the state it hands
   every handler: gen["file_list"] and gen["file_settings_list"] side by side,
@@ -795,6 +847,25 @@ ALWAYS RUN THE NEGATIVE TEST
   WanGP's page, so the window's width says nothing about the room an editor
   has. A viewport query cramped it on a folding phone, open or shut. Narrow,
   the slider takes a line of its own and every target is at least 44px.
+
+  Preview videos (tile/row "video" and Inspect "media" requests) go through
+  plugin._video_reply and lora_browser/playable_video.py. ffmpeg is found as
+  WanGP finds it (FFMPEG_BINARY, which shared/ffmpeg_setup.py sets to its
+  ffmpeg_bins copy, then PATH, then imageio-ffmpeg). `ffmpeg -i` (not ffprobe:
+  imageio-ffmpeg has no ffprobe) gives codec, profile and pixel format;
+  unplayable_reason decides against H.264/AV1/VP9 in MP4/MOV and VP8/VP9/AV1 in
+  WebM, 8-bit 4:2:0 only, no 4:4:4/4:2:2/10-bit/Intra H.264 profile. HEVC is
+  converted: Firefox and Chrome decode it only with the right GPU. Anything
+  else, or over MEDIA_INLINE_LIMIT, becomes libx264 yuv420p +faststart MP4 in
+  <data dir>/lora_browser_videos/<sha256(version|path|size|mtime)>.mp4, made
+  once (per-file lock), LRU-pruned to 512 MB. The reply then has
+  converted: true and a note (the video's tooltip). The browser plays every
+  video from a blob: URL built from the data: URI (Firefox refuses data: URIs
+  over 32 MB) and revokes it when the tile stops or Inspect closes/redraws. On
+  a <video> error it re-asks once with convert: true (playVideoReply) and
+  shows the reply's error if that fails too. Video requests wait VIDEO_WAIT
+  (320 s) in the media queue, against the 300 s conversion timeout.
+  Playwright's Chromium plays H.264 but not HEVC, which the browser tests use.
 
   Placeholder markers to be aware of: assets/*.js and *.css contain __INST__,
   __NS__, __ROOT__ etc. which plugin.py substitutes per instance at build time.

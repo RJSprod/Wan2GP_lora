@@ -1009,7 +1009,7 @@ def render(entries: list[dict], ns: str, thumbs: dict[str, str] | None = None,
         else:
             row_class, row_style = "alternating-grey-row" + (" even-row" if index % 2 == 0 else ""), ""
         bodies.append(
-            f'<tbody class="lbh-entry lbh-{esc(status)}" title="{esc(summary(entry))}">'
+            f'<tbody class="lbh-entry lbh-{esc(status)}" data-uid="{esc(uid)}" title="{esc(summary(entry))}">'
             f'<tr class="{row_class} lbh-info" style="{row_style}">'
             f'<td class="center-align">{esc(label)}<div class="lbh-when">{esc(_when(entry.get("added")))}</div></td>'
             f'<td><div class="prompt-cell" title="{full}">{short}</div></td>'

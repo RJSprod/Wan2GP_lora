@@ -6,9 +6,11 @@ in ``_build_panel`` is not exercised here -- that needs a real Gradio -- but
 every function that moves state between the browser and WanGP is.
 """
 
+import base64
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import types
 
@@ -75,6 +77,9 @@ def _load_plugin_module():
 
 
 plugin_module = _load_plugin_module()
+pv = plugin_module.pv
+
+from . import test_playable_video as pv_tests  # noqa: E402
 
 # MiniMax H3 as its handler defines it: two multiplier phases in every guidance
 # mode, and a phase 2 that is a pass of its own, run for "Phase 2 Steps".
@@ -992,6 +997,67 @@ class TestMediaBridge:
         (lora_dir / "a.mp4").write_bytes(b"\x00" * 4096)
         monkeypatch.setattr(plugin_module, "MEDIA_INLINE_LIMIT", 16)
         assert self.ask(plugin, state, {"kind": "video", "id": "a.safetensors"})["error"]
+
+    # ---- videos a browser cannot play (see test_playable_video)
+
+    def _video(self, result):
+        head, _, body = result["data"].partition(",")
+        return head, base64.b64decode(body)
+
+    def test_a_video_browsers_play_is_sent_as_it_is(self, plugin, state, tmp_path):
+        lora_dir = self._library(tmp_path)
+        shutil.copy(pv_tests.TINY_H264, lora_dir / "a.mp4")
+        result = self.ask(plugin, state, {"kind": "video", "id": "a.safetensors"})
+        head, body = self._video(result)
+        assert head == "data:video/mp4;base64"
+        assert body == open(pv_tests.TINY_H264, "rb").read()
+        assert "converted" not in result
+
+    @pv_tests.needs_x265
+    def test_an_hevc_example_is_converted_before_it_is_sent(self, plugin, state, tmp_path):
+        lora_dir = self._library(tmp_path)
+        pv_tests.clip(lora_dir / "a" / "media" / "002.mp4", "libx265")
+        result = self.ask(plugin, state, {"kind": "media", "id": "a.safetensors", "index": 2})
+        assert result["media_kind"] == "video" and result["converted"] is True
+        assert "HEVC" in result["note"]
+        head, body = self._video(result)
+        assert head == "data:video/mp4;base64"
+        copy = tmp_path / "sent.mp4"
+        copy.write_bytes(body)
+        assert pv.probe(str(copy), pv_tests.FFMPEG).codec == "h264"
+        # Asked again, the copy is already made.
+        again = self.ask(plugin, state, {"kind": "media", "id": "a.safetensors", "index": 2})
+        assert again["data"] == result["data"]
+
+    @pv_tests.needs_x264
+    def test_a_video_the_browser_failed_to_play_comes_back_converted(self, plugin, state, tmp_path):
+        lora_dir = self._library(tmp_path)
+        shutil.copy(pv_tests.TINY_H264, lora_dir / "a.mp4")
+        result = self.ask(plugin, state, {"kind": "video", "id": "a.safetensors", "convert": True})
+        assert result["converted"] is True
+        assert "your browser could not play" in result["note"]
+        assert self._video(result)[1] != open(pv_tests.TINY_H264, "rb").read()
+
+    def test_without_ffmpeg_a_failed_video_says_why(self, plugin, state, tmp_path):
+        lora_dir = self._library(tmp_path)
+        shutil.copy(pv_tests.TINY_H264, lora_dir / "a.mp4")
+        plugin._playable = pv.PlayableVideos(str(tmp_path / "videos"), ffmpeg="")
+        # Nothing to ask what it is: it goes as it is...
+        assert "data" in self.ask(plugin, state, {"kind": "video", "id": "a.safetensors"})
+        # ...and when the browser cannot play it, the reply says why.
+        result = self.ask(plugin, state, {"kind": "video", "id": "a.safetensors", "convert": True})
+        assert "data" not in result
+        assert result["error"] == "This video can't play in your browser, and ffmpeg was not found to convert it."
+
+    @pv_tests.needs_x264
+    def test_a_video_too_large_to_send_goes_as_a_smaller_copy(self, plugin, state, tmp_path, monkeypatch):
+        lora_dir = self._library(tmp_path)
+        source = pv_tests.clip(lora_dir / "a.mp4", "libx264", size="640x480", seconds=2,
+                               extra=("-crf", "4", "-profile:v", "high"))
+        monkeypatch.setattr(plugin_module, "MEDIA_INLINE_LIMIT", os.path.getsize(source) - 1)
+        result = self.ask(plugin, state, {"kind": "video", "id": "a.safetensors"})
+        assert result["converted"] is True and "too large to send" in result["note"]
+        assert len(self._video(result)[1]) < os.path.getsize(source)
 
 
 class TestCatalogueInPayload:
@@ -2273,3 +2339,30 @@ class TestPasteSchedule:
         # Two values over a four-step run: spread over the steps the way
         # WanGP spreads them, so the editor shows each step.
         assert mults["value"] == "1 1,1,0.5,0.5"
+
+
+class TestReordering:
+    """The panel's rows dragged into another order: WanGP's selection and
+    multipliers follow."""
+
+    def test_the_stack_takes_the_new_order(self, plugin, state):
+        text = "0.1;0.2 0.3;0.4 0.5;0.6"
+        choices, mults, payload = act(plugin, {"type": "reorder", "order": [
+            "sub/c.safetensors", "a.safetensors", "b.safetensors"]}, state, LORAS, text)
+        assert choices["value"] == ["sub/c.safetensors", "a.safetensors", "b.safetensors"]
+        assert mults["value"] == "0.5;0.6 0.1;0.2 0.3;0.4"
+        assert [row["id"] for row in payload["active"]] == choices["value"]
+
+    def test_a_group_moves_as_one_row(self, plugin, state):
+        text = "1;1 0.5;0.4 0.5;0.4\n#lora_group A b.safetensors\n#lora_group A sub/c.safetensors"
+        payload = payload_of(plugin, state, LORAS, text)
+        group = next(row for row in payload["active"] if row.get("kind") == "group")
+        choices, mults, _ = act(plugin, {"type": "reorder", "order": ["g:" + group["group"], "a.safetensors"]},
+                                state, LORAS, text)
+        assert choices["value"] == ["b.safetensors", "sub/c.safetensors", "a.safetensors"]
+        assert mults["value"].split("\n")[0] == "0.5;0.4 0.5;0.4 1;1"
+
+    @pytest.mark.parametrize("order", [None, "a.safetensors", ["a.safetensors", "b.safetensors"]])
+    def test_nothing_to_move_writes_nothing(self, plugin, state, order):
+        _, mults, _ = act(plugin, {"type": "reorder", "order": order}, state, LORAS, "1;1 1;1 1;1")
+        assert "value" not in mults

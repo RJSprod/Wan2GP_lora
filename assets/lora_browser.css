@@ -965,6 +965,7 @@
   padding: 8px;
 }
 .lb-media-frame {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -979,6 +980,19 @@
   max-height: 46vh;
   border-radius: var(--radius-xs, 4px);
   display: block;
+}
+/* A copy converted because the browser cannot play the original. */
+.lb-media-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, 4px);
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: var(--text-xxs, 10px);
+  line-height: 1.5;
+  pointer-events: none;
 }
 .lb-media-loading {
   padding: 20px;
@@ -1536,6 +1550,45 @@
 .__NS__ .lb-switch.lb-switch-locked { cursor: not-allowed; opacity: 0.4; }
 .__NS__ .lb-off-double .lb-off-text { margin-left: 8px; color: var(--lb-muted); }
 .__NS__ .lb-pick-none { display: inline-block; width: 30px; }
+
+/* Reorder: while every line is closed, a handle on each line WanGP did not
+   place; the line lifted while it is dragged and the others making room. */
+.__NS__ .lb-list-reorder .lb-li-unit {
+  position: relative;
+  transition: transform 140ms ease;
+}
+.__NS__ .lb-list-reorder .lb-li-unit.lb-li-lifted {
+  z-index: 2;
+  transition: none;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  opacity: 0.96;
+}
+.__NS__ .lb-list-dragging,
+.__NS__ .lb-list-dragging .lb-li,
+.__NS__ .lb-list-dragging button.lb-li-grip { cursor: grabbing; user-select: none; }
+.__NS__ button.lb-li-grip {
+  width: 30px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--lb-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+}
+.__NS__ button.lb-li-grip:hover,
+.__NS__ button.lb-li-grip:focus-visible {
+  border-color: var(--border-color-primary);
+  color: var(--body-text-color);
+  background: color-mix(in srgb, var(--color-accent, currentColor) 10%, transparent);
+}
+.__NS__ .lb-li-grip-none { display: inline-block; width: 30px; }
+@media (prefers-reduced-motion: reduce) {
+  .__NS__ .lb-list-reorder .lb-li-unit { transition: none; }
+}
 /* A tile held inside a baked file: the group's letter beside the check. */
 .__NS__ .lb-inside {
   display: inline-flex;
@@ -2231,6 +2284,49 @@
 .lb-cmp-overlay .lb-cmp-bar.lb-c-less i { background: var(--lb-less); }
 .lb-cmp-overlay .lb-cmp-picked { color: var(--lb-muted); font-size: 12px; }
 .lb-cmp-overlay button.lb-btn.lb-cmp-use { flex: 0 0 auto; }
+
+/* A group's LoRAs, together in a frame in the group's hue, as in the
+   panel's list: its letter, what kind of group, then its rows. */
+.lb-cmp-overlay .lb-cmp-group {
+  margin: 8px 0;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--lb-group) 55%, var(--border-color-primary));
+  border-left: 4px solid var(--lb-group);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--lb-group) 8%, transparent);
+}
+.lb-cmp-overlay .lb-cmp-group > .lb-cmp-row:last-child { border-bottom: 0; }
+.lb-cmp-overlay .lb-cmp-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 7px 0 3px;
+  border-bottom: 1px solid color-mix(in srgb, var(--lb-group) 30%, transparent);
+  font-size: 12px;
+}
+.lb-cmp-overlay .lb-cmp-group-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--lb-group) 50%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--lb-group) 16%, var(--lb-card));
+  color: var(--lb-group);
+  font-weight: 800;
+}
+.lb-cmp-overlay .lb-cmp-group-title { color: var(--lb-group); font-weight: 700; }
+.lb-cmp-overlay .lb-cmp-group-detail { color: var(--lb-muted); }
+.lb-cmp-overlay .lb-cmp-tag.lb-cmp-tag-group {
+  border-color: color-mix(in srgb, var(--lb-group) 55%, transparent);
+  background: color-mix(in srgb, var(--lb-group) 12%, transparent);
+  color: var(--lb-group);
+  font-weight: 600;
+}
 
 /* Between what differs and what is the same on both sides. */
 .lb-cmp-overlay .lb-cmp-divider {

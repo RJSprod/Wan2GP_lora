@@ -38,6 +38,7 @@ from .lora_browser import compare as cmp
 from .lora_browser import derived as dv
 from .lora_browser import lora_files as lf
 from .lora_browser import multiplier_codec as mc
+from .lora_browser import playable_video as pv
 from .lora_browser import queue_history as qh
 from .lora_browser import schedule as sch
 from .lora_browser import shrink as sk
@@ -224,6 +225,7 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         self._metadata: MetadataStore | None = None
         self._profiles: ProfileStore | None = None
         self._thumbnails: ThumbnailCache | None = None
+        self._playable: pv.PlayableVideos | None = None
         #: One queue builds visual-only/audio-only copies and bakes for every
         #: tab, one file at a time.
         self._builder = bd.Builder()
@@ -349,6 +351,7 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         self._thumbnails = ThumbnailCache(
             os.path.join(self._data_dir, "lora_browser_thumbs")
         )
+        self._playable = pv.PlayableVideos(os.path.join(self._data_dir, "lora_browser_videos"))
 
     def _instance(self, key: Any) -> InstanceState:
         if key not in self._instances:
@@ -1590,6 +1593,15 @@ class LoraBrowserPlugin(WAN2GPPlugin):
             if letter:
                 return sm.remove_group(stack, letter)
             return self._remove(instance, stack, files, normalize_id(action.get("id")))
+
+        if kind == "reorder":
+            # The panel's rows, dragged into another order: WanGP gets its
+            # LoRAs and their multipliers in that order.
+            order = action.get("order")
+            if not isinstance(order, list):
+                return False
+            return sm.reorder(stack, [str(key) for key in order[:500]],
+                              self._stack_files(instance, inventory).known)
 
         if kind == "remove_double":
             lora_id = normalize_id(action.get("id"))
@@ -3086,11 +3098,10 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         if item is None:
             return {"kind": "media", "error": "no such media"}
 
-        data = (
-            self._image_data_uri(item.path)
-            if item.kind == "image"
-            else self._file_data_uri(item.path)
-        )
+        if item.kind != "image":
+            return {"kind": "media", "id": entry.id, "index": wanted, "media_kind": item.kind,
+                    **self._video_reply(item.path, bool(request.get("convert")))}
+        data = self._image_data_uri(item.path)
         if not data:
             return {"kind": "media", "id": entry.id, "index": wanted,
                     "error": "could not read media"}
@@ -3119,10 +3130,57 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         if match is None or (lora_dir and not is_within(lora_dir, match)):
             return {"kind": "video", "id": entry.id, "error": "no preview video"}
 
-        data = self._file_data_uri(match)
+        return {"kind": "video", "id": entry.id, **self._video_reply(match, bool(request.get("convert")))}
+
+    def _video_reply(self, path: str, convert: bool = False) -> dict:
+        """A video for the browser: ``data`` (plus ``converted`` and ``note``
+        when it is a converted copy), or ``error``.
+
+        A video in a format browsers do not play -- HEVC, 10-bit or 4:4:4
+        H.264, ProRes, MPEG-4 Part 2, an MKV -- or too large to send is
+        converted to H.264 first (see ``playable_video``).  ``convert`` is the
+        browser saying it could not play what it was sent, which converts
+        whatever the file is.
+        """
+        try:
+            size = os.path.getsize(path)
+            with open(path, "rb") as handle:
+                head = handle.read(cat.SNIFF_BYTES)
+        except OSError:
+            return {"error": "could not read media"}
+        _, container = cat.sniff_media(head)
+        container = container or os.path.splitext(path)[1].lower()
+        name = os.path.basename(path)
+
+        playable = self._playable
+        if playable is None:
+            reason = ""
+        elif convert:
+            reason = "a format your browser could not play"
+        else:
+            reason = pv.unplayable_reason(playable.info(path), container)
+            if not reason and size > MEDIA_INLINE_LIMIT:
+                reason = f"{size / (1024 * 1024):.0f} MB, too large to send as it is"
+
+        if reason:
+            converted, why_not = playable.convert(path)
+            data = self._file_data_uri(converted) if converted else ""
+            if data:
+                print(f"[LoRA Browser] Sending an H.264 copy of '{name}': the original is {reason}.")
+                return {"data": data, "converted": True,
+                        "note": f"Converted to play here: the original is {reason}."}
+            if converted:
+                why_not = "the converted copy is still too large to send"
+            print(f"[LoRA Browser] '{name}' is {reason}, but {why_not}.")
+            if convert:
+                return {"error": f"This video can't play in your browser, and {why_not}."}
+
+        data = self._file_data_uri(path)
         if not data:
-            return {"kind": "video", "id": entry.id, "error": "video too large to preview"}
-        return {"kind": "video", "id": entry.id, "data": data}
+            if size > MEDIA_INLINE_LIMIT:
+                return {"error": "video too large to preview"}
+            return {"error": "could not read media"}
+        return {"data": data}
 
     def _image_data_uri(self, path: str) -> str:
         """Re-encode a catalogue image down to a sane size for the modal."""

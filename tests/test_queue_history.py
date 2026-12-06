@@ -470,6 +470,8 @@ def test_the_list_offers_load_and_queue_again(history, gen):
     html = qh.render(history.entries(), "ns-1")
     assert f"wgpQueueHistory('ns-1', 'load', '{uid}')" in html
     assert f"wgpQueueHistory('ns-1', 'requeue', '{uid}')" in html
+    # The row is found again after WanGP redraws the list, to keep it in view.
+    assert f'data-uid="{uid}"' in html
     assert "<script>" not in html
     assert 'data-live="1"' in html
     assert "'forget'" not in html                        # still queued

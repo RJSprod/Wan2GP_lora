@@ -112,6 +112,10 @@
     mediaTimer: null,
     bulkTimer: null,
     playingTile: null,
+    //: The handle that keeps the keyboard after its line moved.
+    reorderFocus: "",
+    //: When a drag last ended: the click that ends it opens nothing.
+    draggedAt: 0,
     searchTerms: [],
     modal: null,
     pendingValues: {},
@@ -952,7 +956,8 @@
     S.playingTile = tile;
     tile.classList.add("lb-loading");
 
-    requestMedia({ kind: "video", id: id }, function (response) {
+    var request = { kind: "video", id: id };
+    requestMedia(request, function (response) {
       tile.classList.remove("lb-loading");
       if (!response || !response.data) {
         setStatus((response && response.error) || "Preview video unavailable.", true);
@@ -969,19 +974,33 @@
       video.playsInline = true;
       video.setAttribute("muted", "");
       video.setAttribute("playsinline", "");
-      video.src = response.data;
+      playVideoReply(video, response, request, {
+        wait: function () {
+          tile.classList.add("lb-loading");
+          setStatus("Converting this preview so your browser can play it...");
+        },
+        ready: function () {
+          tile.classList.remove("lb-loading");
+          setStatus("");
+        },
+        fail: function (message) {
+          stopPreviewVideo(tile);
+          setStatus(message, true);
+        }
+      });
       slot.replaceWith(video);
       tile.classList.add("lb-playing");
       var play = tile.querySelector(".lb-play");
       if (play) { play.textContent = "\u23F8"; play.title = "Pause preview"; }
       video.play().catch(function () { /* autoplay refusal is not fatal */ });
-    });
+    }, VIDEO_WAIT);
   }
 
   function stopPreviewVideo(tile) {
     var video = tile.querySelector("video.lb-thumb");
     if (video) {
       video.pause();
+      releaseVideo(video);
       video.replaceWith(thumbMedia(tile.dataset.id));
     }
     tile.classList.remove("lb-playing", "lb-loading");
@@ -1083,6 +1102,81 @@
       var batch = S.pendingThumbs.splice(0, 16);
       if (batch.length) { requestMedia({ kind: "thumbs", ids: batch }, null); }
     }, 90);
+  }
+
+  /* ------------------------------------------------ videos that play */
+
+  /* How long a video request may take: the server converts a video this
+     browser cannot play before answering, and gives up after five minutes. */
+  var VIDEO_WAIT = 320000;
+
+  /* A video arrives as a data: URI and plays from a blob: URL made of it:
+     Firefox refuses data: URIs over 32 MB, so a long preview would fail with
+     "No video with supported format and MIME type found." */
+  function blobUrl(data) {
+    var text = String(data || "");
+    var comma = text.indexOf(",");
+    if (text.slice(0, 5) !== "data:" || comma < 0 || typeof Blob === "undefined") { return text; }
+    var head = text.slice(5, comma);
+    try {
+      var binary = head.indexOf(";base64") >= 0 ? atob(text.slice(comma + 1)) : decodeURIComponent(text.slice(comma + 1));
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i += 1) { bytes[i] = binary.charCodeAt(i); }
+      return URL.createObjectURL(new Blob([bytes], { type: head.split(";")[0] || "video/mp4" }));
+    } catch (error) {
+      return text;
+    }
+  }
+
+  function setVideoData(video, data) {
+    releaseVideo(video);
+    video.src = blobUrl(data);
+  }
+
+  /* A blob: URL keeps the whole video in memory until it is let go. */
+  function releaseVideo(video) {
+    var source = (video && video.getAttribute("src")) || "";
+    if (source.indexOf("blob:") === 0) {
+      try { URL.revokeObjectURL(source); } catch (error) { /* already gone */ }
+    }
+  }
+
+  function releaseVideos(root) {
+    if (root) { root.querySelectorAll("video").forEach(releaseVideo); }
+  }
+
+  /* Play the video a reply carries in `video`. Should this browser not play
+     it -- HEVC in Firefox, say -- the server is asked once for a copy
+     converted to H.264: `hooks.wait()` while it is made, `hooks.ready()` when
+     it is in, `hooks.fail(sentence)` when nothing will play. */
+  function playVideoReply(video, response, request, hooks) {
+    var asked = !!(response.converted || request.convert);
+    setVideoData(video, response.data);
+    video.title = response.note || "";
+    video.addEventListener("error", function () {
+      if (asked) {
+        hooks.fail("This video can't play in your browser.");
+        return;
+      }
+      asked = true;
+      hooks.wait();
+      var again = { convert: true };
+      Object.keys(request).forEach(function (key) {
+        if (key !== "seq" && key !== "convert") { again[key] = request[key]; }
+      });
+      requestMedia(again, function (reply) {
+        if (!video.isConnected) { return; }
+        if (!reply || !reply.data) {
+          hooks.fail((reply && reply.error) || "This video can't play in your browser.");
+          return;
+        }
+        setVideoData(video, reply.data);
+        video.title = reply.note || "";
+        hooks.ready(reply);
+        var started = video.play();
+        if (started && started.catch) { started.catch(function () {}); }
+      }, VIDEO_WAIT);
+    });
   }
 
   /* One hidden bridge serves thumbnails, catalogue detail and media bytes, so
@@ -1240,7 +1334,8 @@
     }).join("|") + "#" + S.phases.effective + "#" + S.nameMode + "#" + S.steps
       + "#" + S.phaseSteps.join(",") + "#" + (S.schedulingEnabled ? "sched" : "nosched")
       + "#" + S.view + "#" + S.openRow + "#" + S.fullKey + "#" + (S.avSupported ? "av" : "")
-      + "#" + (S.selecting ? "sel:" + Object.keys(S.selected).sort().join(",") : "");
+      + "#" + (S.selecting ? "sel:" + Object.keys(S.selected).sort().join(",") : "")
+      + "#" + (canReorder() ? "drag" : gripColumn() ? "col" : "");
   }
 
   /* What decides a row's structure -- its own, or one side's. Values are not
@@ -1315,6 +1410,12 @@
     requestRowThumbs();
     paintCollapseAll();
     paintSheet();
+    if (S.reorderFocus) {
+      // The handle that was moved keeps the keyboard.
+      var grip = el.rows.querySelector('.lb-li-grip[data-key="' + cssEscape(S.reorderFocus) + '"]');
+      S.reorderFocus = "";
+      if (grip) { grip.focus({ preventScroll: true }); }
+    }
   }
 
   /* Closes the open LoRA, and full screen with it. A view change, as each
@@ -1330,6 +1431,186 @@
     var open = (S.view === "list" && !!S.openRow) || !!S.fullKey;
     el.collapseAll.disabled = !open;
     el.collapseAll.title = open ? "Close the open LoRA - nothing in it changes" : "No LoRA is open";
+  }
+
+  /* ------------------------------------------------------- reordering
+
+     While every line of the list is closed, each has a handle: drag it up or
+     down, or focus it and press the arrow keys. A group moves whole, its
+     LoRAs with it; WanGP's own LoRAs stay where WanGP put them. Each move
+     goes to WanGP at once, as its LoRAs and multipliers in the new order.
+     Open a line -- or full screen, or Select -- and the handles go: an open
+     editor is no thing to drag. They come back when it closes. */
+
+  function movableRow(row) {
+    return !row.system_managed && row.kind !== "double";
+  }
+
+  /* The handles' column: kept, empty, while a line is open, so closing it
+     shifts nothing sideways. */
+  function gripColumn() {
+    return S.view === "list" && !S.selecting && S.rows.filter(movableRow).length > 1;
+  }
+
+  function canReorder() {
+    if (!gripColumn() || S.fullKey) { return false; }
+    return !(S.openRow && S.rows.some(function (row) { return rowKey(row) === S.openRow; }));
+  }
+
+  /* The rows in a new order -- ``keys`` the movable ones' -- shown at once,
+     then sent; the payload that follows confirms it. */
+  function commitOrder(keys, focusKey) {
+    var byKey = {};
+    S.rows.forEach(function (row) { byKey[rowKey(row)] = row; });
+    var queue = keys.map(function (key) { return byKey[key]; }).filter(Boolean);
+    S.rows = S.rows.map(function (row) { return movableRow(row) ? queue.shift() || row : row; });
+    S.reorderFocus = focusKey || "";
+    renderRows(true);
+    send({ type: "reorder", order: keys });
+  }
+
+  /* The click a drag ends with lands on the line it was let go over. */
+  function justDragged() {
+    return Date.now() - S.draggedAt < 400;
+  }
+
+  function movableKeys(list) {
+    return Array.prototype.map.call(list.querySelectorAll(".lb-li-unit:not(.lb-li-fixed)"), function (unit) {
+      return unit.dataset.key;
+    });
+  }
+
+  /* The arrow keys on a focused handle move its LoRA one place. */
+  function onGripKey(event) {
+    var unit = event.target.closest(".lb-li-unit");
+    var list = unit && unit.closest(".lb-list");
+    if (!list || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) { return; }
+    event.preventDefault();
+    var keys = movableKeys(list);
+    var from = keys.indexOf(unit.dataset.key);
+    var to = from + (event.key === "ArrowUp" ? -1 : 1);
+    if (from < 0 || to < 0 || to >= keys.length) { return; }
+    keys.splice(to, 0, keys.splice(from, 1)[0]);
+    commitOrder(keys, unit.dataset.key);
+  }
+
+  /* What scrolls the list: the nearest scrolling box, or the page. */
+  function scrollerOf(node) {
+    for (var at = node.parentElement; at && at !== document.body && at !== document.documentElement; at = at.parentElement) {
+      var style = window.getComputedStyle(at);
+      if (/(auto|scroll|overlay)/.test(style.overflowY) && at.scrollHeight > at.clientHeight + 1) { return at; }
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  /* Dragging a line by its handle: it follows the pointer, the others make
+     room, and where it is let go is where it goes. Near the top or bottom of
+     the screen the page scrolls along. Anywhere else on a line, a click opens
+     it and a finger scrolls the page, as ever. */
+  function wireReorder(list) {
+    list.addEventListener("pointerdown", function (event) {
+      if (event.button !== 0 || !canReorder() || !event.target.closest(".lb-li-grip")) { return; }
+      var unit = event.target.closest(".lb-li-unit");
+      if (!unit || unit.classList.contains("lb-li-fixed") || !list.contains(unit)) { return; }
+      var pointer = event.pointerId;
+      var startY = event.clientY;
+      var lastY = startY;
+      var box = scrollerOf(list);
+      var scroll0 = box.scrollTop;
+      var started = false;
+      var units, rects, from, to, room, frame = 0;
+
+      var begin = function () {
+        started = true;
+        S.dragging = true;
+        units = Array.prototype.slice.call(list.querySelectorAll(".lb-li-unit:not(.lb-li-fixed)"));
+        rects = units.map(function (node) { return node.getBoundingClientRect(); });
+        from = units.indexOf(unit);
+        to = from;
+        var gap = units.length > 1 ? Math.max(0, rects[1].top - rects[0].bottom) : 0;
+        room = rects[from].height + gap;
+        unit.classList.add("lb-li-lifted");
+        list.classList.add("lb-list-dragging");
+        try { unit.setPointerCapture(pointer); } catch (error) { /* not capturable */ }
+      };
+
+      var place = function () {
+        var scrolled = box.scrollTop - scroll0;
+        var moved = lastY - startY + scrolled;
+        unit.style.transform = "translateY(" + moved + "px)";
+        // Going up, its top edge passing a line's middle puts it before that
+        // line; going down, its bottom edge -- so a tall group goes where its
+        // handle is taken, not where its middle happens to be.
+        var top = rects[from].top + moved;
+        var bottom = rects[from].bottom + moved;
+        var target = from;
+        rects.forEach(function (rect, index) {
+          var mid = rect.top + rect.height / 2;
+          if (index < from && top < mid) { target = Math.min(target, index); }
+          if (index > from && bottom > mid) { target = Math.max(target, index); }
+        });
+        to = target;
+        units.forEach(function (other, index) {
+          if (index === from) { return; }
+          var shift = (from < to && index > from && index <= to) ? -room
+            : ((from > to && index >= to && index < from) ? room : 0);
+          other.style.transform = shift ? "translateY(" + shift + "px)" : "";
+        });
+      };
+
+      var edge = function () {
+        frame = 0;
+        if (!started) { return; }
+        var top = box === (document.scrollingElement || document.documentElement) ? 0 : box.getBoundingClientRect().top;
+        var bottom = box === (document.scrollingElement || document.documentElement)
+          ? window.innerHeight : box.getBoundingClientRect().bottom;
+        var speed = lastY < top + 48 ? -Math.ceil((top + 48 - lastY) / 4)
+          : (lastY > bottom - 48 ? Math.ceil((lastY - bottom + 48) / 4) : 0);
+        if (speed) {
+          var before = box.scrollTop;
+          box.scrollTop = before + speed;
+          if (box.scrollTop !== before) { place(); }
+          frame = window.requestAnimationFrame(edge);
+        }
+      };
+
+      var move = function (moveEvent) {
+        if (moveEvent.pointerId !== pointer) { return; }
+        lastY = moveEvent.clientY;
+        if (!started) {
+          if (Math.abs(lastY - startY) < 4) { return; }
+          begin();
+        }
+        moveEvent.preventDefault();
+        place();
+        if (!frame) { frame = window.requestAnimationFrame(edge); }
+      };
+
+      var end = function (endEvent) {
+        if (endEvent.pointerId !== pointer) { return; }
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", end, true);
+        window.removeEventListener("pointercancel", end, true);
+        if (frame) { window.cancelAnimationFrame(frame); }
+        if (!started) { return; }
+        S.dragging = false;
+        S.draggedAt = Date.now();
+        list.classList.remove("lb-list-dragging");
+        units.forEach(function (node) { node.style.transform = ""; });
+        unit.classList.remove("lb-li-lifted");
+        var keys = units.map(function (node) { return node.dataset.key; });
+        if (endEvent.type === "pointerup" && to !== from) {
+          keys.splice(to, 0, keys.splice(from, 1)[0]);
+          commitOrder(keys, unit.dataset.key);
+        } else {
+          renderRows(true);
+        }
+      };
+
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", end, true);
+      window.addEventListener("pointercancel", end, true);
+    });
   }
 
   /* The picture column is as wide as a card at rest is tall -- a card showing
@@ -3148,11 +3429,14 @@
      editor under its line, and opening one closes the one open before. */
   function buildList() {
     var phases = listPhaseCount();
+    var drag = canReorder();
+    var column = gripColumn();
     var list = document.createElement("div");
-    list.className = "lb-list" + (S.selecting ? " lb-list-selecting" : "");
-    list.style.setProperty("--lb-list-cols", listColumns(phases, false));
-    list.style.setProperty("--lb-list-cols-narrow", listColumns(phases, true));
-    list.appendChild(buildListHead(phases));
+    list.className = "lb-list" + (S.selecting ? " lb-list-selecting" : "") + (drag ? " lb-list-reorder" : "");
+    list.style.setProperty("--lb-list-cols", listColumns(phases, false, column));
+    list.style.setProperty("--lb-list-cols-narrow", listColumns(phases, true, column));
+    if (drag) { wireReorder(list); }
+    list.appendChild(buildListHead(phases, column));
     S.rows.forEach(function (row) {
       var open = !S.selecting && S.openRow === rowKey(row);
       var holder = list;
@@ -3161,7 +3445,15 @@
         holder.className = "lb-li-group" + (open ? " lb-li-group-open" : "");
         list.appendChild(holder);
       }
-      holder.appendChild(buildListItem(row, open));
+      var item = buildListItem(row, open, drag ? "grip" : column ? "space" : "");
+      holder.appendChild(item);
+      if (drag) {
+        // What moves: the line, or a group's whole block, its LoRAs with it.
+        var unit = holder === list ? item : holder;
+        unit.classList.add("lb-li-unit");
+        unit.dataset.key = rowKey(row);
+        if (!movableRow(row)) { unit.classList.add("lb-li-fixed"); }
+      }
       if (open) {
         var editor = document.createElement("div");
         editor.className = "lb-li-editor";
@@ -3170,7 +3462,7 @@
       } else if (row.kind === "group") {
         var members = row.members || [];
         members.forEach(function (member, index) {
-          holder.appendChild(buildMemberItem(row, member, index === members.length - 1));
+          holder.appendChild(buildMemberItem(row, member, index === members.length - 1, column));
         });
       }
     });
@@ -3181,8 +3473,8 @@
     return Math.max(1, (S.phases && S.phases.effective) || 1);
   }
 
-  function listColumns(phases, narrow) {
-    var pick = S.selecting ? "30px " : "";
+  function listColumns(phases, narrow, column) {
+    var pick = S.selecting || column ? "30px " : "";
     if (narrow) { return pick + "44px 40px minmax(0, 1fr) 18px"; }
     var cells = [];
     for (var i = 0; i < phases; i += 1) { cells.push("minmax(0, 1fr)"); }
@@ -3193,11 +3485,11 @@
     return S.phaseLabels[index] || ("Phase " + (index + 1));
   }
 
-  function buildListHead(phases) {
+  function buildListHead(phases, column) {
     var head = document.createElement("div");
     head.className = "lb-li-head";
     head.setAttribute("aria-hidden", "true");
-    if (S.selecting) { head.appendChild(span("")); }
+    if (S.selecting || column) { head.appendChild(span("")); }
     head.appendChild(span("", "On"));
     head.appendChild(span(""));
     head.appendChild(span("", "LoRA"));
@@ -3209,7 +3501,27 @@
     return head;
   }
 
-  function buildListItem(row, open) {
+  function reorderGrip(row, key) {
+    if (!movableRow(row)) {
+      var fixed = span("lb-li-grip-none");
+      fixed.title = row.system_managed ? "WanGP placed this LoRA; it stays first" : "";
+      return fixed;
+    }
+    var grip = document.createElement("button");
+    grip.type = "button";
+    grip.className = "lb-li-grip";
+    grip.textContent = "\u2807";
+    grip.title = "Drag to move " + rowName(row) + " - or \u2191 \u2193";
+    grip.setAttribute("aria-label", "Move " + rowName(row) + ": up and down arrow keys");
+    grip.dataset.key = key;
+    grip.addEventListener("keydown", onGripKey);
+    // A handle is for moving: a click on it opens nothing.
+    grip.addEventListener("click", function (event) { event.stopPropagation(); });
+    return grip;
+  }
+
+  /* ``grip``: "grip" for a handle, "space" for its empty column. */
+  function buildListItem(row, open, grip) {
     var key = rowKey(row);
     var group = row.kind === "group";
     var picked = !!S.selected[key];
@@ -3220,6 +3532,11 @@
     item.dataset.key = key;
 
     if (S.selecting) { item.appendChild(pickBox(row, key, picked)); }
+    if (grip === "grip") {
+      item.appendChild(reorderGrip(row, key));
+    } else if (grip === "space") {
+      item.appendChild(span("lb-li-grip-none"));
+    }
     item.appendChild(powerSwitch(row));
 
     var thumb = document.createElement("div");
@@ -3268,6 +3585,7 @@
     item.appendChild(chevron);
 
     item.addEventListener("click", function () {
+      if (justDragged()) { return; }
       if (S.selecting) { togglePicked(key); return; }
       toggleOpenRow(key);
     });
@@ -3278,11 +3596,11 @@
 
   /* A member of a closed group: listed under it, with no settings of its own
      to show -- it applies the group's. */
-  function buildMemberItem(group, member, last) {
+  function buildMemberItem(group, member, last, column) {
     var item = document.createElement("div");
     item.className = "lb-li lb-li-member" + (isOn(group) ? "" : " lb-li-dim");
     item.dataset.member = member.id;
-    if (S.selecting) { item.appendChild(span("")); }
+    if (S.selecting || column) { item.appendChild(span("")); }
     var tree = span("lb-li-tree" + (last ? "" : " lb-li-tree-next"));
     tree.setAttribute("aria-hidden", "true");
     item.appendChild(tree);
@@ -3309,6 +3627,7 @@
     item.appendChild(main);
     item.appendChild(span(""));
     item.addEventListener("click", function () {
+      if (justDragged()) { return; }
       if (S.selecting) { togglePicked(rowKey(group)); return; }
       toggleOpenRow(rowKey(group));
     });
@@ -5809,6 +6128,73 @@
     return cmp.order;
   }
 
+  /* The group a row is shown in: the right side's, where it has the LoRA --
+     the side you edit -- else the left's. */
+  function cmpGroupOf(row) {
+    if (row.right) { return row.right.group || ""; }
+    return (row.left && row.left.group) || "";
+  }
+
+  /* ``rows`` with each group's rows moved up to its first one. */
+  function cmpKeepGroupsTogether(rows) {
+    var out = [];
+    var done = {};
+    rows.forEach(function (row) {
+      var letter = cmpGroupOf(row);
+      if (!letter) { out.push(row); return; }
+      if (done[letter]) { return; }
+      done[letter] = true;
+      rows.forEach(function (other) { if (cmpGroupOf(other) === letter) { out.push(other); } });
+    });
+    return out;
+  }
+
+  /* A group's frame: its letter, what kind of group it is, and how many of
+     the LoRAs here are in it -- its rows go inside. */
+  function cmpGroupFrame(view, letter, rows) {
+    var members = rows.filter(function (row) { return cmpGroupOf(row) === letter; });
+    var sample = members.map(function (row) { return row.right || row.left; })[0] || {};
+    var frame = document.createElement("div");
+    frame.className = "lb-cmp-group";
+    frame.dataset.group = letter;
+    frame.setAttribute("role", "group");
+    var head = document.createElement("div");
+    head.className = "lb-cmp-group-head";
+    head.appendChild(span("lb-cmp-group-letter", letter));
+    var title = sample.shrunk ? "Shrunk group " + letter : "Group " + letter;
+    head.appendChild(span("lb-cmp-group-title", title));
+    var words = [members.length + (members.length === 1 ? " LoRA" : " LoRAs")];
+    var tracks = {};
+    members.forEach(function (row) {
+      var link = (row.right && row.right.link) || "";
+      if (link) { tracks[link.split("|")[1]] = true; }
+    });
+    if (sample.shrunk) {
+      words.push("shrunk into one file");
+    } else {
+      if (sample.baked) { words.push("baked into one file"); }
+      words.push(tracks.picture || tracks.sound ? "a strength for picture, one for sound" : "one strength for all");
+    }
+    if (members.some(function (row) { return row.right && row.right.link; }) && view.right.recipe) {
+      words.push("change one, they all change");
+    }
+    // Where the other side groups these LoRAs otherwise, say so.
+    var side = members.some(function (row) { return row.right; }) ? "left" : "right";
+    if (view[side].recipe) {
+      var there = members.filter(function (row) { return row[side] && row[side].group; });
+      if (!there.length) {
+        words.push("not grouped on the " + side);
+      } else if (there.some(function (row) { return row[side].group !== letter; }) || there.length < members.length) {
+        words.push("grouped differently on the " + side);
+      }
+    }
+    var detail = span("lb-cmp-group-detail", words.join(" · "));
+    head.appendChild(detail);
+    frame.setAttribute("aria-label", title + ": " + words.join(", "));
+    frame.appendChild(head);
+    return frame;
+  }
+
   function paintCmpRows() {
     var cmp = S.cmp;
     var view = S.compareView;
@@ -5823,15 +6209,46 @@
       return order.rank[row.key] || { index: 1e6, changed: true };
     };
     rows.sort(function (a, b) { return place(a).index - place(b).index; });
-    var changed = rows.filter(function (row) { return place(row).changed; });
-    var same = rows.filter(function (row) { return !place(row).changed; });
+    // A group's LoRAs stay together, where its first one is, and on the side
+    // of the divider any one of them puts it: they change together.
+    rows = cmpKeepGroupsTogether(rows);
+    var groupChanged = {};
+    rows.forEach(function (row) {
+      var letter = cmpGroupOf(row);
+      if (letter && place(row).changed) { groupChanged[letter] = true; }
+    });
+    var differs = function (row) {
+      var letter = cmpGroupOf(row);
+      return letter ? !!groupChanged[letter] : place(row).changed;
+    };
+    var changed = rows.filter(differs);
+    var same = rows.filter(function (row) { return !differs(row); });
     var prompt = cmpPromptRow(view);
     var put = function (node) {
       holder.appendChild(node);
       if (node === prompt) { cmpFitPrompt(prompt); }
     };
+    // Each run of one group's rows goes in a frame of its own.
+    var putRows = function (list) {
+      var frame = null;
+      var framed = "";
+      list.forEach(function (row) {
+        var letter = cmpGroupOf(row);
+        if (!letter) {
+          framed = "";
+          put(cmpRow(view, row));
+          return;
+        }
+        if (letter !== framed) {
+          frame = cmpGroupFrame(view, letter, rows);
+          holder.appendChild(frame);
+          framed = letter;
+        }
+        frame.appendChild(cmpRow(view, row));
+      });
+    };
     if (prompt && order.prompt) { put(prompt); }
-    changed.forEach(function (row) { put(cmpRow(view, row)); });
+    putRows(changed);
     var restCount = same.length + (prompt && !order.prompt ? 1 : 0);
     if (restCount && (changed.length || (prompt && order.prompt))) {
       var divider = document.createElement("div");
@@ -5842,7 +6259,7 @@
       holder.appendChild(divider);
     }
     if (prompt && !order.prompt) { put(prompt); }
-    same.forEach(function (row) { put(cmpRow(view, row)); });
+    putRows(same);
     if (!rows.length) {
       holder.appendChild(paragraph(view.left.recipe || view.right.recipe
         ? "Neither recipe has a LoRA." : "Nothing to compare yet.", "lb-cmp-empty"));
@@ -6098,7 +6515,9 @@
     if (words.length) {
       var tags = document.createElement("div");
       tags.className = "lb-cmp-tags";
-      words.forEach(function (word) { tags.appendChild(span("lb-cmp-tag", word)); });
+      words.forEach(function (word) {
+        tags.appendChild(span("lb-cmp-tag" + (/^(Group|Shrunk) /.test(word) ? " lb-cmp-tag-group" : ""), word));
+      });
       cell.appendChild(tags);
     }
     return cell;
@@ -6831,6 +7250,7 @@
   function closeInspect() {
     if (!S.modal) { return; }
     document.removeEventListener("keydown", onInspectKey);
+    releaseVideos(S.modal);
     S.modal.remove();
     S.modal = null;
   }
@@ -6841,6 +7261,7 @@
     var media = overlay.querySelector('[data-lb="media"]');
 
     side.innerHTML = "";
+    releaseVideos(media);
     media.innerHTML = "";
 
     // A hard error means the LoRA itself could not be resolved, so there is
@@ -7059,14 +7480,29 @@
       }
     }
 
-    requestMedia({ kind: "media", id: id, index: item.index }, function (response) {
+    function say(text) {
+      var line = document.createElement("div");
+      line.className = "lb-media-loading";
+      line.textContent = text;
+      return line;
+    }
+
+    function badge(reply) {
+      var old = frame.querySelector(".lb-media-badge");
+      if (old) { old.remove(); }
+      if (reply && reply.converted) {
+        var mark = span("lb-media-badge", "Converted");
+        mark.title = reply.note || "";
+        frame.appendChild(mark);
+      }
+    }
+
+    var request = { kind: "media", id: id, index: item.index };
+    requestMedia(request, function (response) {
       if (!document.body.contains(card)) { return; }
       frame.innerHTML = "";
       if (!response || !response.data) {
-        var failed = document.createElement("div");
-        failed.className = "lb-media-loading";
-        failed.textContent = (response && response.error) || "Unavailable";
-        frame.appendChild(failed);
+        frame.appendChild(say((response && response.error) || "Unavailable"));
         return;
       }
       if (response.media_kind === "video") {
@@ -7075,8 +7511,25 @@
         video.loop = true;
         video.muted = true;
         video.playsInline = true;
-        video.src = response.data;
+        var waiting = null;
+        playVideoReply(video, response, request, {
+          wait: function () {
+            video.hidden = true;
+            waiting = frame.appendChild(say("Converting this video so your browser can play it..."));
+          },
+          ready: function (reply) {
+            if (waiting) { waiting.remove(); }
+            video.hidden = false;
+            badge(reply);
+          },
+          fail: function (message) {
+            releaseVideo(video);
+            frame.innerHTML = "";
+            frame.appendChild(say(message));
+          }
+        });
         frame.appendChild(video);
+        badge(response);
       } else {
         var image = document.createElement("img");
         image.loading = "lazy";
@@ -7084,7 +7537,7 @@
         image.src = response.data;
         frame.appendChild(image);
       }
-    });
+    }, item.kind === "video" ? VIDEO_WAIT : undefined);
     return card;
   }
 
