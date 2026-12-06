@@ -3332,14 +3332,20 @@ def tokens_of(host):
     return list(zip(host.selected[1:], user))
 
 
-def drag_unit(page, key, onto):
-    """Drag ``key``'s line by its body to just above ``onto``'s."""
-    source = page.locator(f'.lb-li-unit[data-key="{key}"]').bounding_box()
+def drag_unit(page, key, onto, below=False):
+    """Drag ``key``'s line by its handle to just above ``onto``'s, or to
+    just past its bottom."""
+    page.locator(".lb-list").evaluate("list => list.scrollIntoView({ block: 'start' })")
+    settle(page, 100)
+    source = page.locator(f'.lb-li-grip[data-key="{key}"]').bounding_box()
     target = page.locator(f'.lb-li-unit[data-key="{onto}"]').bounding_box()
-    x, y = source["x"] + 220, source["y"] + source["height"] / 2
+    x, y = source["x"] + source["width"] / 2, source["y"] + source["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
     end = target["y"] + 6
+    if below:
+        line_box = page.locator(f'.lb-li-unit[data-key="{key}"]').bounding_box()
+        end = y + (target["y"] + target["height"]) - (line_box["y"] + line_box["height"])
     for step in range(1, 21):
         page.mouse.move(x, y + (end - y) * step / 20)
         page.wait_for_timeout(16)
@@ -3347,56 +3353,95 @@ def drag_unit(page, key, onto):
     settle(page, 900)
 
 
-class TestReorderingInTheBrowser:
-    """Reorder turns the collapsed list into one that drags; an open LoRA
-    has to be closed first."""
+def grips(page):
+    return page.locator("button.lb-li-grip")
 
-    def test_an_open_line_must_be_closed_first(self, reorder_panel):
+
+class TestReorderingInTheBrowser:
+    """While every line of the list is closed, each has a handle to drag it
+    by; open one and the handles go, close it and they are back."""
+
+    def test_handles_show_only_while_every_line_is_closed(self, reorder_panel):
         page, host, problems = reorder_panel
         reset_reorder(page, host)
-        button = page.locator('[data-lb="reorder"]')
-        assert button.is_enabled() and button.inner_text() == "Reorder"
+        # No button and no mode: the handles are simply there.
+        assert page.locator('[data-lb="reorder"]').count() == 0
+        assert grips(page).count() == 4
+        assert page.locator(".lb-list-reorder").count() == 1
+        name_x = line(page, "lora_02.safetensors").locator(".lb-li-name").bounding_box()["x"]
+
         line(page, "lora_01.safetensors").locator(".lb-li-name").click()
         settle(page, 300)
         assert page.locator(".lb-li-editor").count() == 1
-        assert button.is_disabled()
-        assert button.get_attribute("title") == "Close the open LoRA to reorder the stack"
+        assert grips(page).count() == 0
+        assert page.locator(".lb-list-reorder").count() == 0
+        # Their column stays, empty: nothing moves sideways.
+        assert line(page, "lora_02.safetensors").locator(".lb-li-name").bounding_box()["x"] == name_x
+
         page.locator(".lb-li-editor button.lb-done").click()
         settle(page, 300)
-        assert button.is_enabled()
+        assert grips(page).count() == 4
         assert problems == []
 
-    def test_reorder_lists_one_handle_per_row_and_none_for_wangps_own(self, reorder_panel):
+    def test_full_screen_select_and_cards_have_no_handles(self, reorder_panel):
         page, host, problems = reorder_panel
         reset_reorder(page, host)
-        page.locator('[data-lb="reorder"]').click()
+        line(page, "lora_01.safetensors").locator(".lb-li-name").click()
+        settle(page, 300)
+        page.locator(".lb-li-editor .lb-toolbar-row button.lb-full").click()
+        settle(page, 500)
+        assert page.locator(".lb-sheet").count() == 1 and grips(page).count() == 0
+        page.keyboard.press("Escape")
         settle(page, 400)
-        button = page.locator('[data-lb="reorder"]')
-        assert button.inner_text() == "Done" and button.get_attribute("aria-pressed") == "true"
-        assert page.locator(".lb-list-reorder").count() == 1
-        assert page.locator(".lb-reorder-hint").is_visible()
+        page.locator('[data-lb="collapse-all"]').click()
+        settle(page, 300)
+        assert grips(page).count() == 4
+
+        page.locator('[data-lb="select"]').click()
+        settle(page, 300)
+        assert grips(page).count() == 0
+        page.locator('[data-lb="select"]').click()
+        settle(page, 300)
+        assert grips(page).count() == 4
+
+        reset_reorder(page, host, view="cards")
+        try:
+            assert page.locator(".lb-row").count() > 0 and grips(page).count() == 0
+        finally:
+            reset_reorder(page, host)
+        assert problems == []
+
+    def test_one_handle_per_line_and_none_for_wangps_own(self, reorder_panel):
+        page, host, problems = reorder_panel
+        reset_reorder(page, host)
         assert units(page) == ["lora_09.safetensors", "lora_01.safetensors", "lora_02.safetensors",
                                "g:A", "lora_05.safetensors"]
-        # The group is one line: its members are not listed apart.
-        assert page.locator(".lb-li-unit .lb-li-members, .lb-li-unit .lb-li-member").count() == 0
+        # The group is one block: its LoRAs listed under it, moving with it.
+        group = page.locator('.lb-li-unit[data-key="g:A"]')
+        assert group.locator(".lb-li-member").count() == 2
+        assert group.locator("button.lb-li-grip").count() == 1
         # WanGP's own stays where it is: no handle.
         fixed = page.locator('.lb-li-unit[data-key="lora_09.safetensors"]')
         assert "lb-li-fixed" in fixed.get_attribute("class")
         assert fixed.locator("button.lb-li-grip").count() == 0
-        assert page.locator("button.lb-li-grip").count() == 4
-        # The first handle has the keyboard; a line's name opens nothing.
-        assert page.evaluate("() => document.activeElement.dataset.key") == "lora_01.safetensors"
-        line(page, "lora_02.safetensors").locator(".lb-li-name").click(force=True)
+        assert problems == []
+
+    def test_a_click_on_a_handle_opens_nothing_and_on_the_line_opens_it(self, reorder_panel):
+        page, host, problems = reorder_panel
+        reset_reorder(page, host)
+        page.locator('.lb-li-grip[data-key="lora_02.safetensors"]').click()
         settle(page, 300)
         assert page.locator(".lb-li-editor").count() == 0
+        assert host.selected == REORDER_SELECTED
+        line(page, "lora_02.safetensors").locator(".lb-li-name").click()
+        settle(page, 300)
+        assert page.locator('.lb-li-editor .lb-row[data-id="lora_02.safetensors"]').count() == 1
         assert problems == []
 
     def test_a_drag_puts_the_lora_where_it_is_dropped_with_its_multiplier(self, reorder_panel):
         page, host, problems = reorder_panel
         reset_reorder(page, host)
         before = dict(tokens_of(host))
-        page.locator('[data-lb="reorder"]').click()
-        settle(page, 400)
         drag_unit(page, "lora_05.safetensors", "lora_01.safetensors")
         assert units(page) == ["lora_09.safetensors", "lora_05.safetensors", "lora_01.safetensors",
                                "lora_02.safetensors", "g:A"]
@@ -3407,15 +3452,22 @@ class TestReorderingInTheBrowser:
         assert dict(tokens_of(host)) == before
         assert host.multipliers.split("|")[0] == "1;1"
         assert "#lora_group A lora_03.safetensors\n#lora_group A lora_04.safetensors" in host.multipliers
-        # Still reordering, ready for the next.
-        assert page.locator(".lb-list-reorder").count() == 1
+        # Letting go opened nothing; the handles are ready for the next.
+        assert page.locator(".lb-li-editor").count() == 0
+        assert grips(page).count() == 4
+        # A group dragged moves its LoRAs with it.
+        drag_unit(page, "g:A", "lora_05.safetensors")
+        assert host.selected[1:3] == ["lora_03.safetensors", "lora_04.safetensors"]
+        assert page.locator(".lb-li-editor").count() == 0
+        # And down: lora_05 past lora_01.
+        drag_unit(page, "lora_05.safetensors", "lora_01.safetensors", below=True)
+        assert units(page)[1:] == ["g:A", "lora_01.safetensors", "lora_05.safetensors", "lora_02.safetensors"]
         assert problems == []
 
-    def test_the_arrow_keys_move_the_focused_lora_and_escape_ends(self, reorder_panel):
+    def test_the_arrow_keys_move_the_focused_lora(self, reorder_panel):
         page, host, problems = reorder_panel
         reset_reorder(page, host)
-        page.locator('[data-lb="reorder"]').click()
-        settle(page, 400)
+        page.locator('.lb-li-grip[data-key="lora_01.safetensors"]').focus()
         page.keyboard.press("ArrowDown")
         settle(page, 700)
         assert units(page)[1:3] == ["lora_02.safetensors", "lora_01.safetensors"]
@@ -3432,44 +3484,20 @@ class TestReorderingInTheBrowser:
         page.keyboard.press("ArrowDown")
         settle(page, 500)
         assert host.multipliers == before
-        page.keyboard.press("Escape")
-        settle(page, 400)
-        assert page.locator(".lb-list-reorder").count() == 0
-        assert page.locator('[data-lb="reorder"]').inner_text() == "Reorder"
         assert problems == []
 
-    def test_from_cards_it_shows_the_list_and_done_brings_the_cards_back(self, reorder_panel):
-        page, host, problems = reorder_panel
-        reset_reorder(page, host, view="cards")
-        try:
-            assert page.locator(".lb-row").count() > 0
-            page.locator('[data-lb="reorder"]').click()
-            settle(page, 400)
-            assert page.locator(".lb-list-reorder").count() == 1
-            page.keyboard.press("ArrowDown")
-            settle(page, 700)
-            assert host.selected[1:3] == ["lora_02.safetensors", "lora_01.safetensors"]
-            page.locator('[data-lb="reorder"]').click()
-            settle(page, 500)
-            assert page.locator(".lb-li").count() == 0 and page.locator(".lb-row").count() > 0
-            # Cards are still the view WanGP remembers.
-            assert host.plugin._metadata.stack_view == "cards"
-            assert problems == []
-        finally:
-            reset_reorder(page, host)
-
-    def test_reordering_fits_a_phone(self, reorder_panel):
+    def test_handles_fit_a_phone(self, reorder_panel):
         page, host, problems = reorder_panel
         page.set_viewport_size({"width": 400, "height": 900})
         try:
             reset_reorder(page, host)
-            page.locator('[data-lb="reorder"]').click()
-            settle(page, 400)
             assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
-            for grip in page.locator("button.lb-li-grip").all():
+            for grip in grips(page).all():
                 box = grip.bounding_box()
                 assert box["width"] >= 28 and box["height"] >= 40
-            assert page.evaluate("getComputedStyle(document.querySelector('button.lb-li-grip')).touchAction") == "none"
+            # A finger on a handle drags; anywhere else on a line it scrolls.
+            assert grips(page).first.evaluate("node => getComputedStyle(node).touchAction") == "none"
+            assert line(page, "lora_02.safetensors").evaluate("node => getComputedStyle(node).touchAction") != "none"
             assert problems == []
         finally:
             page.set_viewport_size({"width": 1100, "height": 1000})

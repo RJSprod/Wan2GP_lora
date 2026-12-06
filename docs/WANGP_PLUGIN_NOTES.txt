@@ -674,9 +674,9 @@ ALWAYS RUN THE NEGATIVE TEST
   what is still unsent is merged by key, so a second drag before the first is
   sent loses nothing.
 
-  Reorder (the list view) sends {type: "reorder", order: [row keys]} with
-  the panel's row keys -- "g:" + letter for a group, else the LoRA the row
-  comes from (sourceId: a visual/sound copy is its LoRA's row). sm.reorder
+  Reordering (the list view) sends {type: "reorder", order: [row keys]}
+  with the panel's row keys -- "g:" + letter for a group, else the LoRA the
+  row comes from (sourceId: a visual/sound copy is its LoRA's row). sm.reorder
   maps every user entry (Stack.user_entries: on ones and #lora_off ones in
   place) to its row with sm.row_key, and writes the entries back grouped by
   row in the new order with set_user_entries: tokens, #lora_off places,
@@ -684,13 +684,22 @@ ALWAYS RUN THE NEGATIVE TEST
   the system side (left of "|") is never touched. A row the order leaves out
   stays after the row it followed and unknown keys are ignored, so a stale
   order loses nothing; the same order writes nothing. The panel reorders its
-  rows at once (commitOrder) and the payload that follows confirms. Reorder
-  is off while a list line or the full-screen sheet is open; from Cards it
-  shows the list (S.reorderFrom) without saving the view. Drag: pointer
-  events with a 4px threshold, from the grip only for touch (the rest of a
-  line pans the page); the lifted line follows with translateY, the others
-  shift by its height, S.dragging stops payload redraws mid-drag, and the
-  page auto-scrolls within 48px of the viewport's edges.
+  rows at once (commitOrder) and the payload that follows confirms.
+  There is no mode: canReorder() -- the list view, two or more movable rows,
+  no line open (a stale S.openRow does not count), no full screen, not
+  Select -- puts a button.lb-li-grip on each line, and rowsKey carries it so
+  opening or closing a line rebuilds with or without them. gripColumn()
+  keeps the 30px column (empty .lb-li-grip-none) while a line is open, so
+  nothing shifts. A drag starts only on a handle (pointer events, 4px
+  threshold, touch-action: none on the handle only); the lifted block
+  follows with translateY, the others shift by its height, S.dragging stops
+  payload redraws mid-drag, and the page auto-scrolls within 48px of the
+  viewport's edges. Moving up, the block's top edge passing a line's middle
+  decides; moving down, its bottom edge -- a group block with its member
+  lines is tall, and its middle is far from the handle. The click that ends
+  a drag lands on a rebuilt (detached) line, so line clicks within 400 ms of
+  a drag (S.draggedAt) open nothing; a click on a handle itself never opens
+  its line.
 
   Groups in compare: rows are sorted as before, then cmpKeepGroupsTogether
   moves each group's rows up to its first (the right side's letter, else the

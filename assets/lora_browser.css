@@ -1551,21 +1551,8 @@
 .__NS__ .lb-off-double .lb-off-text { margin-left: 8px; color: var(--lb-muted); }
 .__NS__ .lb-pick-none { display: inline-block; width: 30px; }
 
-/* Reorder: a handle on every line WanGP did not place, the line lifted while
-   it is dragged and the others making room under it. A mouse takes a line
-   anywhere; a finger by its handle, so the page still scrolls under it. */
-.__NS__ .lb-reorder-hint {
-  margin: 0 0 2px;
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--color-accent, currentColor) 45%, var(--border-color-primary));
-  border-radius: var(--radius-md, 8px);
-  background: color-mix(in srgb, var(--color-accent, currentColor) 8%, var(--lb-card));
-  font-size: var(--text-sm, 12px);
-}
-.__NS__ .lb-list-reorder .lb-li { cursor: grab; }
-.__NS__ .lb-list-reorder .lb-li > :not(.lb-li-grip) { pointer-events: none; }
-.__NS__ .lb-list-reorder .lb-li-fixed .lb-li,
-.__NS__ .lb-list-reorder .lb-li.lb-li-fixed { cursor: default; }
+/* Reorder: while every line is closed, a handle on each line WanGP did not
+   place; the line lifted while it is dragged and the others making room. */
 .__NS__ .lb-list-reorder .lb-li-unit {
   position: relative;
   transition: transform 140ms ease;
@@ -1577,7 +1564,8 @@
   opacity: 0.96;
 }
 .__NS__ .lb-list-dragging,
-.__NS__ .lb-list-dragging .lb-li { cursor: grabbing; user-select: none; }
+.__NS__ .lb-list-dragging .lb-li,
+.__NS__ .lb-list-dragging button.lb-li-grip { cursor: grabbing; user-select: none; }
 .__NS__ button.lb-li-grip {
   width: 30px;
   height: 40px;
