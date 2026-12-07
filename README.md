@@ -103,6 +103,11 @@ thumbnail browser and a real-time strength editor.
   recently added, active or favourites. Search matches filenames, Civitai names,
   trigger words and tags, with `kw:`, `name:`, `file:` and `tag:` prefixes to
   target one field.
+- **LTX 2.3 or LTX 2.5.** On an LTX checkpoint the browser can show only the
+  LoRAs made for 2.3, only those made for 2.5, or those whose release is not
+  known — read from the Civitai base model, the LoRA's name or its file, and
+  set by hand with a right-click when none of them says. See
+  [LTX 2.3 and LTX 2.5 LoRAs](#ltx-23-and-ltx-25-loras).
 - **Civitai names.** When a LoRA has a catalogue folder beside it, its Civitai
   name is shown instead of the raw filename. Toggle with the `Aa` button.
 - **Inspect** (the `i` button on any tile or active row, or right-click a tile)
@@ -609,6 +614,35 @@ order the moment you drop.
 - LoRAs WanGP manages itself (an accelerator's, left of the `|` in the
   multipliers) stay first and have no handle.
 
+### LTX 2.3 and LTX 2.5 LoRAs
+
+WanGP lists the LoRAs of every LTX checkpoint from one folder, so a 2.3
+checkpoint offers the 2.5 LoRAs too, and the other way round. With an LTX
+checkpoint selected, the browser's toolbar has a switch after the search box:
+**All**, **2.3**, **2.5** and **Unknown**, each with how many LoRAs it holds.
+The release of the checkpoint you are on has a dot. Other checkpoints don't
+show the switch.
+
+Each LoRA's release is worked out once, from the first of these that names
+one:
+
+1. **You.** Right-click a LoRA and choose *Mark as LTX 2.3* or *Mark as LTX
+   2.5*. *Work out its LTX release again* takes your mark back.
+2. **Its Civitai catalogue**: the base model, `LTXV 2.3`.
+3. **Its names**: the Civitai version and model names, the file name, then
+   its folder — `Petite.LD.LTX2.3`, `ltx-2.5`, `ltx25/zoom`.
+4. **Its file**: the metadata in its safetensors header (`modelspec.architecture`
+   and the like), read only for a LoRA nothing above places.
+
+A name that says both, "for LTX 2.3 and 2.5", places it in neither. A LoRA
+made for LTX-2 (2.0) is *Unknown* until you mark it.
+
+A LoRA whose release is known has a small `2.3` or `2.5` badge on its tile,
+faded when it is not the checkpoint's release, and its tooltip and right-click
+menu say where the release came from: *LTX 2.3 · from its Civitai base model*. The filter
+works together with the search box, and the panel remembers it. A mark is kept
+for the whole LTX family, since its checkpoints share the folder.
+
 ## Queue History
 
 WanGP's queue forgets a task once it has run, and a crash forgets the whole
@@ -676,8 +710,8 @@ but not loaded: they have no form to load into.
 
 ## Preferences
 
-Favourites, tags, zoom, the list or cards view, stack profiles and any Civitai
-API key you set are stored in
+Favourites, tags, zoom, the list or cards view, the LTX release filter and the
+releases you set, stack profiles and any Civitai API key you set are stored in
 `wan2gp_lora_browser.json` next to WanGP's own config file (falling back to a
 `data/` folder inside the plugin if that location cannot be discovered). Writes
 are atomic, and a corrupt file is backed up rather than crashing WanGP.
@@ -719,8 +753,9 @@ lora_browser/
   civitai.py               fetch and build that folder on demand
   metadata_store.py        favourites, tags, zoom, sort, view (atomic JSON)
   profile_store.py         stack profiles
-  lora_files.py            safetensors headers, byte-exact subset copies,
-                           LTX-2 picture/sound classification
+  lora_files.py            safetensors headers and metadata, byte-exact
+                           subset copies, LTX-2 picture/sound classification
+  ltx_version.py           which LTX release, 2.3 or 2.5, a LoRA was made for
   bake.py                  re-fit a group as one LoRA (NumPy QR + SVD)
   derived.py               built-file ids, the store and its link
   builder.py               the background build queue

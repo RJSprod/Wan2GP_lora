@@ -37,6 +37,7 @@ from .lora_browser import civitai
 from .lora_browser import compare as cmp
 from .lora_browser import derived as dv
 from .lora_browser import lora_files as lf
+from .lora_browser import ltx_version as lv
 from .lora_browser import multiplier_codec as mc
 from .lora_browser import playable_video as pv
 from .lora_browser import queue_history as qh
@@ -238,6 +239,7 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         #: LoRA folder -> its store of built files.
         self._stores: dict[str, dv.Store] = {}
         self._summaries = lf.SummaryCache()
+        self._ltx_metadata = lv.MetadataReleases(lf.read_metadata)
         #: Where the plugin keeps its files in WanGP's settings folder.
         self._data_dir = ""
         #: Every task that entered the queue, kept on disk.
@@ -948,6 +950,37 @@ class LoraBrowserPlugin(WAN2GPPlugin):
             index[entry.id] = record
         return index
 
+    def _ltx_releases(self, inventory, catalogue: dict) -> dict[str, tuple[str, str]]:
+        """Each LoRA's LTX release and what says so (``ltx_version.detect``)."""
+        marks = self._metadata.ltx_versions() if self._metadata else {}
+        releases = {}
+        for entry in inventory.entries:
+            if entry.id.startswith("_lora_browser/"):
+                continue
+            index = catalogue.get(entry.id)
+            names = (
+                getattr(index, "version_name", "") if index else "",
+                getattr(index, "civitai_name", "") if index else "",
+                entry.name,
+                entry.parent,
+            )
+            releases[entry.id] = lv.detect(
+                marks.get(entry.id, ""),
+                getattr(index, "base_model", "") if index else "",
+                names,
+                (lambda path=entry.path: self._ltx_metadata.metadata(path)) if entry.path else None,
+            )
+        return releases
+
+    def _ltx_panel(self, instance: InstanceState, model_type: str) -> dict | None:
+        """The LTX release filter's state, on an LTX checkpoint only."""
+        if not instance.sided:
+            return None
+        return {
+            "checkpoint": lv.checkpoint_version(self._model_def(model_type)),
+            "filter": self._metadata.ltx_filter if self._metadata else "all",
+        }
+
     def _context(
         self, instance: InstanceState, state_value, selected, multipliers, guidance, steps=None,
         sampler=None, steps2=None,
@@ -1036,7 +1069,11 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                 "items": up.build_items(
                     inventory, stack, phases, self._metadata, model_type,
                     instance.phase_memory, catalogue, files.aliases(stack), files.inside_of(stack),
+                    self._ltx_releases(inventory, catalogue) if instance.sided else None,
                 ),
+                # LTX checkpoints list every LTX release's LoRAs: which one
+                # this checkpoint is, and which the grid shows.
+                "ltx": self._ltx_panel(instance, model_type),
                 # Shrinking again waits for the shrunk stack to be taken apart.
                 "can_shrink": not any(group.weighted for group in sm.groups(stack).values()),
                 "active": rows,
@@ -1678,6 +1715,20 @@ class LoraBrowserPlugin(WAN2GPPlugin):
         if kind == "sort":
             if self._metadata:
                 self._metadata.set_sort_mode(action.get("value"))
+            return False
+
+        if kind == "ltx_filter":
+            if self._metadata:
+                self._metadata.set_ltx_filter(action.get("value"))
+            return False
+
+        if kind == "ltx_version":
+            # A LoRA marked as one LTX release by hand, or given back to
+            # detection; presentation only, nothing native changes. Only a
+            # LoRA WanGP lists for this model can be marked.
+            lora_id = normalize_id(action.get("id"))
+            if self._metadata and inventory.get(lora_id) is not None:
+                self._metadata.set_ltx_version(lora_id, action.get("value"))
             return False
 
         if kind == "name_mode":
