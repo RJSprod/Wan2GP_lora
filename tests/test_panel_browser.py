@@ -3610,3 +3610,160 @@ class TestQueueHistoryKeepsItsPlace:
         settle(page, 400)
         assert page.evaluate("() => window.scrollY") == 120
         assert problems == []
+
+
+# ------------------------------------------------------------------ LTX releases
+
+from tests.lora_fixtures import write_lora as _write_lora  # noqa: E402
+
+#: An LTX checkpoint's folder: LoRAs for 2.3 and 2.5, by Civitai, by name and
+#: by their file's metadata, and two nothing places.
+LTX_RELEASE_LORAS = ["camera.safetensors", "Petite.LD.LTX2.3.safetensors", "ltx25/zoom.safetensors",
+                     "meta.safetensors", "plain.safetensors", "other.safetensors"]
+
+
+@pytest.fixture(scope="module")
+def ltx_release_panel(chromium, tmp_path_factory):
+    root = tmp_path_factory.mktemp("browser-ltx-releases")
+    loras = root / "loras"
+    (loras / "ltx25").mkdir(parents=True)
+    (loras / "camera").mkdir()
+    (loras / "camera" / "summary.txt").write_text(
+        "Civitai model name: Camera Orbit\nBase model: LTXV 2.5\n", encoding="utf-8")
+    for name in LTX_RELEASE_LORAS:
+        _write_lora(loras / name, [("diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight", "F32", [[0.0]])],
+                    {"modelspec.architecture": "ltx-2.3-22b"} if name == "meta.safetensors" else None)
+    state = {"model_type": "ltx2_22B_distilled", "loras": list(LTX_RELEASE_LORAS)}
+    host = _Host(root, state=state)
+    host.plugin.get_model_def = lambda model_type: LTX_MODEL_DEF
+    host.steps, host.guidance = 8, 2
+    host.selected = ["other.safetensors"]
+    host.multipliers = "1;1"
+    with _open_panel(chromium, host) as opened:
+        yield opened
+
+
+def tile_ids(page):
+    return page.evaluate("() => [...document.querySelectorAll('.lb-tile')].map(tile => tile.dataset.id)")
+
+
+def ltx_button(page, value):
+    return page.locator(f'[data-lb="ltx"] button[data-ltx="{value}"]')
+
+
+def pick_ltx(page, value):
+    ltx_button(page, value).click()
+    settle(page, 500)
+
+
+class TestLtxReleaseFilter:
+    """On an LTX checkpoint the grid shows the LoRAs of one release, or of
+    every one, or those whose release is not known."""
+
+    def test_the_filter_shows_on_ltx_with_counts_and_the_checkpoint_marked(self, ltx_release_panel):
+        page, host, problems = ltx_release_panel
+        control = page.locator('[data-lb="ltx"]')
+        assert control.is_visible()
+        texts = [button.inner_text().split() for button in control.locator("button").all()]
+        assert texts == [["All", "6"], ["2.3", "2"], ["2.5", "2"], ["Unknown", "2"]]
+        assert ltx_button(page, "all").get_attribute("aria-checked") == "true"
+        # LTX-2.3 Distilled is loaded: its release wears the dot.
+        assert "lb-ltx-here" in ltx_button(page, "2.3").get_attribute("class")
+        assert "this checkpoint is LTX 2.3" in ltx_button(page, "2.3").get_attribute("title")
+        assert problems == []
+
+    def test_each_release_and_unknown(self, ltx_release_panel):
+        page, host, problems = ltx_release_panel
+        try:
+            pick_ltx(page, "2.3")
+            assert sorted(tile_ids(page)) == ["Petite.LD.LTX2.3.safetensors", "meta.safetensors"]
+            assert ltx_button(page, "2.3").get_attribute("aria-checked") == "true"
+            pick_ltx(page, "2.5")
+            assert sorted(tile_ids(page)) == ["camera.safetensors", "ltx25/zoom.safetensors"]
+            pick_ltx(page, "unknown")
+            assert sorted(tile_ids(page)) == ["other.safetensors", "plain.safetensors"]
+            # The search narrows within it.
+            page.locator('[data-lb="search"]').fill("plain")
+            settle(page, 500)
+            assert tile_ids(page) == ["plain.safetensors"]
+            page.locator('[data-lb="search"]').fill("")
+            settle(page, 500)
+            # Remembered by the plugin.
+            assert host.plugin._metadata.ltx_filter == "unknown"
+        finally:
+            pick_ltx(page, "all")
+        assert len(tile_ids(page)) == 6
+        assert problems == []
+
+    def test_a_tile_shows_its_release_and_another_than_the_checkpoint_s_is_muted(self, ltx_release_panel):
+        page, host, problems = ltx_release_panel
+        own = page.locator('.lb-tile[data-id="meta.safetensors"] .lb-ltxv')
+        other = page.locator('.lb-tile[data-id="camera.safetensors"] .lb-ltxv')
+        assert own.inner_text() == "2.3" and "lb-ltxv-other" not in own.get_attribute("class")
+        assert other.inner_text() == "2.5" and "lb-ltxv-other" in other.get_attribute("class")
+        assert "from its Civitai base model" in other.get_attribute("title")
+        assert page.locator('.lb-tile[data-id="plain.safetensors"] .lb-ltxv').count() == 0
+        assert "LTX release not known" in page.locator('.lb-tile[data-id="plain.safetensors"]').get_attribute("title")
+        assert problems == []
+
+    def test_a_release_set_by_hand_and_given_back(self, ltx_release_panel):
+        page, host, problems = ltx_release_panel
+        tile = page.locator('.lb-tile[data-id="plain.safetensors"]')
+        before = (list(host.selected), host.multipliers)
+        tile.click(button="right")
+        menu = page.locator(".lb-menu-portal")
+        assert menu.locator("button", has_text="LTX release not known").is_disabled()
+        menu.locator("button", has_text="Mark as LTX 2.5").click()
+        settle(page, 700)
+        assert host.plugin._metadata.ltx_version("plain.safetensors") == "2.5"
+        assert page.locator('.lb-tile[data-id="plain.safetensors"] .lb-ltxv').inner_text() == "2.5"
+        assert ltx_button(page, "2.5").inner_text().split() == ["2.5", "3"]
+
+        page.locator('.lb-tile[data-id="plain.safetensors"]').click(button="right")
+        assert menu.locator("button", has_text="LTX 2.5 · set by you").count() == 1
+        assert menu.locator("button", has_text="Mark as LTX 2.5").count() == 0
+        menu.locator("button", has_text="Work out its LTX release again").click()
+        settle(page, 700)
+        assert host.plugin._metadata.ltx_version("plain.safetensors") == ""
+        assert page.locator('.lb-tile[data-id="plain.safetensors"] .lb-ltxv').count() == 0
+        # Nothing about the stack changed.
+        assert (host.selected, host.multipliers) == before
+        assert problems == []
+
+    def test_an_empty_release_says_why(self, ltx_release_panel):
+        page, host, problems = ltx_release_panel
+        host.plugin._metadata.set_ltx_version("plain.safetensors", "2.3")
+        host.plugin._metadata.set_ltx_version("other.safetensors", "2.3")
+        page.reload()
+        page.wait_for_selector(".lb-tile", timeout=15000)
+        settle(page, 500)
+        try:
+            pick_ltx(page, "unknown")
+            assert tile_ids(page) == []
+            assert page.locator(".lb-grid .lb-empty").inner_text() == "Every LoRA's LTX release is known."
+        finally:
+            host.plugin._metadata.set_ltx_version("plain.safetensors", "")
+            host.plugin._metadata.set_ltx_version("other.safetensors", "")
+            pick_ltx(page, "all")
+        assert problems == []
+
+    def test_the_toolbar_fits_a_phone(self, ltx_release_panel):
+        page, host, problems = ltx_release_panel
+        page.set_viewport_size({"width": 390, "height": 900})
+        try:
+            settle(page, 300)
+            assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+            box = page.locator('[data-lb="ltx"]').bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+            for button in page.locator('[data-lb="ltx"] button').all():
+                assert button.bounding_box()["height"] >= 34
+        finally:
+            page.set_viewport_size({"width": 1100, "height": 1000})
+            settle(page, 300)
+        assert problems == []
+
+    def test_other_models_have_no_filter(self, panel):
+        page, _, problems = panel
+        assert page.locator('[data-lb="ltx"]').is_hidden()
+        assert page.locator(".lb-ltxv").count() == 0
+        assert problems == []

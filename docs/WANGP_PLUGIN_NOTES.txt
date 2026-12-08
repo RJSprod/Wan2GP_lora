@@ -547,6 +547,37 @@ WHY IT TOOK FOUR ROUNDS
     help here: the content that changes is beside the list, not above it.
 
 
+3.12 LTX 2.3 and 2.5 LoRAs
+    Every LTX-2 checkpoint lists its LoRAs from the same folder, so the panel
+    filters them by release. The family is up.is_ltx2(model_def) (the same
+    test that makes instance.sided). The checkpoint's own release comes from
+    ltx_version.checkpoint_version(): the name text first, then the
+    architecture -- "ltx2_22B" is 2.3, "ltx2_25_22B" is 2.5. Only the dot on
+    the switch uses it; the filter never hides anything by itself.
+
+    A LoRA's release (ltx_version.detect) is the first of: the user's mark
+    (store "ltx_versions", keyed by LoRA id, for the whole family -- not per
+    model type, since the folder is shared); the catalogue's base model
+    ("LTXV 2.3", from summary.txt or the version JSON's baseModel); the
+    Civitai version and model names, the file name, the parent folder; the
+    safetensors __metadata__. A text naming both releases names neither.
+    The release pattern refuses "ltx2-35mm" and "2.5D"/"3D" styles.
+
+    The metadata is read only for a LoRA nothing else places, and only the
+    header's ends: lora_files.read_metadata() reads the first 256 KB of the
+    header (and its last 256 KB when it is longer) and raw_decodes the object
+    after "__metadata__"; a header it cannot read gives {}.
+    ltx_version.MetadataReleases caches the answer per path on (size, mtime).
+
+    The payload carries "ltx": {"checkpoint", "filter"} on an LTX checkpoint
+    and null elsewhere; each item then has ltx_version ("" when unknown) and
+    ltx_source. Built files (_lora_browser/) get no release. The actions
+    ltx_filter and ltx_version write the store only -- no native write. A
+    mark is stored only for an id that is in the inventory; an empty or
+    unknown value clears it. _migrate keeps ltx_versions and sanitises
+    ltx_filter (all / 2.3 / 2.5 / unknown), so a hand-edited file cannot
+    break the panel.
+
 --------------------------------------------------------------------------------
 4. THE DIAGNOSTIC THAT FOUND IT
 --------------------------------------------------------------------------------
@@ -634,7 +665,9 @@ ALWAYS RUN THE NEGATIVE TEST
     metadata_store.py        favourites, tags, zoom, view, Civitai key (atomic JSON)
     profile_store.py         stack profiles
     lora_files.py            safetensors I/O without torch; LTX-2 picture/sound
-                             classification; byte-exact subset copies
+                             classification; byte-exact subset copies; the
+                             header's __metadata__ (read_metadata)
+    ltx_version.py           which LTX release (2.3 / 2.5) a LoRA is for
     bake.py                  low-rank re-fit of a group (NumPy QR + SVD)
     derived.py               built-file ids, store, link into the LoRA folder
     builder.py               background build queue (one worker thread)

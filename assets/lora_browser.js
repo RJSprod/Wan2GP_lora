@@ -48,6 +48,11 @@
     byId: {},
     search: "",
     sortMode: "name",
+    //: On an LTX checkpoint: its release and the filter ({checkpoint, filter}).
+    ltx: null,
+    ltxFilter: "all",
+    //: The filter just chosen, until a payload says so too.
+    ltxPending: "",
     nameMode: "civitai",
     defaultProfile: "",
     autoDefaultApplied: {},
@@ -322,6 +327,15 @@
           'placeholder="Filter - or kw:trigger, name:civitai, file:name, tag:x" ' +
           'title="Free text searches names, trigger words and tags. Prefix a term with kw:, name:, file: or tag: to target one field." ' +
           'aria-label="Filter LoRAs">' +
+        '<span class="lb-viewsw lb-ltxsw" data-lb="ltx" role="radiogroup" ' +
+          'aria-label="Show the LoRAs made for which LTX release" hidden>' +
+          '<span class="lb-ltxsw-label" aria-hidden="true">LTX</span>' +
+          '<button type="button" role="radio" data-ltx="all" title="LoRAs for every LTX release">All</button>' +
+          '<button type="button" role="radio" data-ltx="2.3" title="LoRAs made for LTX 2.3">2.3</button>' +
+          '<button type="button" role="radio" data-ltx="2.5" title="LoRAs made for LTX 2.5">2.5</button>' +
+          '<button type="button" role="radio" data-ltx="unknown" ' +
+            'title="LoRAs whose LTX release is not known - right-click one to set it">Unknown</button>' +
+        '</span>' +
         '<div class="lb-zoom">' +
           '<button type="button" class="lb-btn lb-icon" data-lb="zoom-out" aria-label="Smaller thumbnails">-</button>' +
           '<input type="range" data-lb="zoom" min="72" max="176" step="1" aria-label="Thumbnail size">' +
@@ -368,7 +382,7 @@
     var pick = function (name) { return root.querySelector('[data-lb="' + name + '"]'); };
     el = {
       root: root, count: pick("count"), phase: pick("phase"), profiles: pick("profiles"),
-      sort: pick("sort"), naming: pick("naming"),
+      sort: pick("sort"), naming: pick("naming"), ltx: pick("ltx"),
       save: pick("save"), manage: pick("manage"), refresh: pick("refresh"),
       search: pick("search"), zoom: pick("zoom"), zoomValue: pick("zoom-value"),
       zoomIn: pick("zoom-in"), zoomOut: pick("zoom-out"),
@@ -463,6 +477,11 @@
       S.sortMode = el.sort.value;
       renderGrid();                       // reorder locally, no backend call
       send({ type: "sort", value: S.sortMode });
+    });
+
+    el.ltx.addEventListener("click", function (event) {
+      var button = event.target.closest("button[data-ltx]");
+      if (button) { setLtxFilter(button.dataset.ltx); }
     });
 
     el.naming.addEventListener("click", function () {
@@ -703,14 +722,35 @@
           if (value === null) { return; }
           send({ type: "tag", id: id, value: value });
         } },
-      { separator: true },
+      { separator: true }
+    ].concat(ltxMenuItems(id, item)).concat([
       { label: "Copy filename", run: function () { copyText(item.name || ""); } },
       item.disabled
         ? { label: "Switch on", run: function () { send({ type: "set_enabled", id: id, value: true }); } }
         : item.inside
           ? { label: "Add on its own too", run: function () { send({ type: "toggle", id: id, enabled: true }); } }
           : { label: item.active ? "Exclude LoRA" : "Include LoRA", run: function () { send({ type: "toggle", id: id, enabled: !item.active }); } }
-    ];
+    ]);
+  }
+
+  /* On an LTX checkpoint: the LoRA's release, and marking it by hand. */
+  function ltxMenuItems(id, item) {
+    if (!ltxOn()) { return []; }
+    var mine = item.ltx_source === "you";
+    var items = [{ label: ltxSays(item), note: true }];
+    ["2.3", "2.5"].forEach(function (release) {
+      if (mine && item.ltx_version === release) { return; }
+      items.push({ label: "Mark as LTX " + release, run: function () {
+        send({ type: "ltx_version", id: id, value: release });
+      } });
+    });
+    if (mine) {
+      items.push({ label: "Work out its LTX release again", run: function () {
+        send({ type: "ltx_version", id: id, value: "" });
+      } });
+    }
+    items.push({ separator: true });
+    return items;
   }
 
   /* ``label`` names what was copied in the status line, for text too long to
@@ -767,6 +807,70 @@
     });
   }
 
+  /* ------------------------------------------------- LTX releases
+
+     An LTX checkpoint lists the LoRAs of every LTX release: WanGP keeps them
+     in one folder. The grid can show those of one release -- 2.3, 2.5 -- or
+     those whose release is not known. */
+  var LTX_SOURCES = {
+    you: "set by you",
+    civitai: "from its Civitai base model",
+    name: "from its name",
+    file: "from its file's metadata"
+  };
+
+  function ltxOn() {
+    return !!S.ltx;
+  }
+
+  function matchesLtx(item) {
+    if (!ltxOn() || S.ltxFilter === "all") { return true; }
+    if (S.ltxFilter === "unknown") { return !item.ltx_version; }
+    return item.ltx_version === S.ltxFilter;
+  }
+
+  function shownItems() {
+    return S.items.filter(function (item) { return matchesSearch(item) && matchesLtx(item); });
+  }
+
+  function ltxSays(item) {
+    if (!item.ltx_version) { return "LTX release not known"; }
+    return "LTX " + item.ltx_version + " \u00B7 " + (LTX_SOURCES[item.ltx_source] || "");
+  }
+
+  function setLtxFilter(value) {
+    if (["all", "2.3", "2.5", "unknown"].indexOf(value) < 0 || value === S.ltxFilter) { return; }
+    S.ltxFilter = value;
+    S.ltxPending = value;
+    paintLtx();
+    renderGrid();
+    send({ type: "ltx_filter", value: value });
+  }
+
+  function paintLtx() {
+    if (!el.ltx) { return; }
+    el.ltx.hidden = !ltxOn();
+    if (!ltxOn()) { return; }
+    var counts = { all: S.items.length, "2.3": 0, "2.5": 0, unknown: 0 };
+    S.items.forEach(function (item) {
+      if (item.ltx_version === "2.3" || item.ltx_version === "2.5") { counts[item.ltx_version] += 1; } else { counts.unknown += 1; }
+    });
+    var here = S.ltx.checkpoint || "";
+    el.ltx.querySelectorAll("button[data-ltx]").forEach(function (button) {
+      var value = button.dataset.ltx;
+      var label = value === "all" ? "All" : value === "unknown" ? "Unknown" : value;
+      button.textContent = "";
+      button.appendChild(document.createTextNode(label));
+      button.appendChild(span("lb-ltxsw-count", String(counts[value])));
+      button.setAttribute("aria-checked", value === S.ltxFilter ? "true" : "false");
+      button.classList.toggle("lb-ltx-here", value === here);
+      var what = value === "all" ? "LoRAs for every LTX release"
+        : value === "unknown" ? "LoRAs whose LTX release is not known - right-click one to set it"
+          : "LoRAs made for LTX " + value;
+      button.title = what + " (" + counts[value] + ")" + (value === here ? " - this checkpoint is LTX " + here : "");
+    });
+  }
+
   var SEARCH_FIELDS = { kw: "kw", key: "kw", word: "kw", trigger: "kw",
                         name: "name", civitai: "name", file: "file",
                         filename: "file", tag: "tag" };
@@ -814,14 +918,14 @@
 
   function renderGrid() {
     if (!el.grid) { return; }
-    var visible = sortItems(S.items.filter(matchesSearch));
+    var visible = sortItems(shownItems());
 
     if (!visible.length) {
       el.grid.innerHTML = "";
       var empty = document.createElement("div");
       empty.className = "lb-empty";
       empty.textContent = S.items.length
-        ? "No LoRAs match this filter."
+        ? ltxEmptyText()
         : "No LoRAs available for this model yet. Copy files into the model's LoRA folder and press Refresh.";
       el.grid.appendChild(empty);
       capHeight();
@@ -836,6 +940,16 @@
     scheduleThumbnails();
   }
 
+  /* Nothing to show: say which filter is why. */
+  function ltxEmptyText() {
+    if (ltxOn() && S.ltxFilter !== "all" && !S.items.some(matchesLtx)) {
+      return S.ltxFilter === "unknown"
+        ? "Every LoRA's LTX release is known."
+        : "No LoRA is known to be for LTX " + S.ltxFilter + ". Right-click a LoRA to set its release.";
+    }
+    return "No LoRAs match this filter.";
+  }
+
   function buildTile(item) {
     var tile = document.createElement("div");
     tile.className = "lb-tile" + (item.disabled ? " lb-tile-off" : "");
@@ -848,6 +962,7 @@
     if (item.inside) { tooltip.push("In " + item.inside + "'s file - click to add it on its own as well"); }
     if (item.parent) { tooltip.push(item.parent); }
     if ((item.words || []).length) { tooltip.push("Triggers: " + item.words.join(", ")); }
+    if (ltxOn()) { tooltip.push(ltxSays(item)); }
     tile.title = tooltip.filter(Boolean).join("\n");
 
     tile.appendChild(thumbMedia(item.id));
@@ -865,6 +980,13 @@
       var inside = span("lb-inside", item.inside.replace(/^\S+ /, ""));
       inside.title = "In " + item.inside + "'s file";
       badges.appendChild(inside);
+    }
+    if (ltxOn() && item.ltx_version) {
+      // Its release; another than the checkpoint's is shown muted.
+      var other = !!S.ltx.checkpoint && item.ltx_version !== S.ltx.checkpoint;
+      var release = span("lb-ltxv" + (other ? " lb-ltxv-other" : ""), item.ltx_version);
+      release.title = ltxSays(item) + (other ? " - this checkpoint is LTX " + S.ltx.checkpoint : "");
+      badges.appendChild(release);
     }
     if (item.favorite) {
       var star = document.createElement("span");
@@ -1079,7 +1201,7 @@
   function scheduleThumbnails() {
     if (!observer) {
       // No IntersectionObserver: ask for a bounded first screenful instead.
-      S.items.filter(matchesSearch).slice(0, 60).forEach(function (item) {
+      shownItems().slice(0, 60).forEach(function (item) {
         if (!S.thumbs[item.id] && !S.requested[item.id]) {
           S.requested[item.id] = true;
           S.pendingThumbs.push(item.id);
@@ -5041,7 +5163,9 @@
       var button = document.createElement("button");
       button.type = "button";
       button.textContent = item.label;
-      button.disabled = !!item.disabled;
+      button.disabled = !!item.disabled || !!item.note;
+      // A note says something; it does nothing.
+      if (item.note) { button.className = "lb-menu-note"; }
       button.addEventListener("click", function () { closeMenu(); item.run(); });
       menu.appendChild(button);
     });
@@ -7629,6 +7753,15 @@
     S.defaultProfile = payload.default_profile || "";
     S.civitaiKeySet = !!payload.civitai_key_set;
     if (payload.sort_mode) { S.sortMode = payload.sort_mode; }
+    S.ltx = payload.ltx || null;
+    if (S.ltx) {
+      var told = S.ltx.filter || "all";
+      // A payload from before a click on the filter does not undo it.
+      if (!S.ltxPending || told === S.ltxPending) {
+        S.ltxFilter = told;
+        S.ltxPending = "";
+      }
+    }
     if (payload.name_mode) { S.nameMode = payload.name_mode; }
     // The view is the panel's own from here on: a payload overtaken by a click
     // on List or Cards must not flip it back.
@@ -7738,6 +7871,7 @@
     paintPaste();
 
     el.sort.value = S.sortMode;
+    paintLtx();
     el.naming.setAttribute("aria-pressed", S.nameMode === "civitai" ? "true" : "false");
     el.naming.title = S.nameMode === "civitai"
       ? "Showing Civitai names - click for filenames"

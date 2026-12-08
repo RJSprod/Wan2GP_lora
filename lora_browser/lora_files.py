@@ -95,6 +95,48 @@ class LoraFile:
         return None
 
 
+#: How much of a header :func:`read_metadata` reads from each end.
+METADATA_CHUNK = 256 * 1024
+_METADATA_KEY = b'"__metadata__"'
+
+
+def read_metadata(path: str, chunk: int = METADATA_CHUNK) -> dict[str, str]:
+    """A safetensors header's ``__metadata__``, without reading the tensor
+    table: the block is looked for in the first and the last ``chunk`` bytes
+    of the header, where writers put it.  Empty when it is not there or does
+    not read."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as handle:
+            prefix = handle.read(8)
+            if len(prefix) != 8:
+                return {}
+            length = int.from_bytes(prefix, "little")
+            if length <= 1 or length > HEADER_LIMIT or 8 + length > size:
+                return {}
+            pieces = [handle.read(min(length, chunk))]
+            if length > chunk:
+                handle.seek(8 + length - chunk)
+                pieces.append(handle.read(chunk))
+    except OSError:
+        return {}
+    decoder = json.JSONDecoder()
+    for piece in pieces:
+        at = piece.find(_METADATA_KEY)
+        if at < 0:
+            continue
+        text = piece[at + len(_METADATA_KEY):].decode("utf-8", errors="ignore").lstrip()
+        if not text.startswith(":"):
+            continue
+        try:
+            found, _ = decoder.raw_decode(text[1:].lstrip())
+        except ValueError:
+            continue
+        if isinstance(found, dict):
+            return {str(key): str(value) for key, value in found.items()}
+    return {}
+
+
 def read_header(path: str) -> LoraFile:
     """The tensor table of a safetensors file; no tensor bytes are read."""
     try:

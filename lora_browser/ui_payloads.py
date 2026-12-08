@@ -641,8 +641,13 @@ def build_items(
     catalogue: dict[str, Any] | None = None,
     aliases: dict[str, tuple[str, bool]] | None = None,
     inside: dict[str, str] | None = None,
+    releases: dict[str, tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Browser tiles for everything WanGP can activate for this model.
+
+    ``releases`` -- on an LTX checkpoint -- maps LoRA id to the LTX release
+    it was made for and what says so (``ltx_version.detect``); each tile
+    carries them, for the release filter.
 
     ``inside`` names, for a LoRA held only inside a baked group's file, that
     group: its tile shows it there, and a click adds it on its own beside it.
@@ -686,6 +691,10 @@ def build_items(
             "mtime": entry.mtime,
             "inside": (inside or {}).get(entry.id, ""),
         }
+        if releases is not None:
+            release, source = releases.get(entry.id, ("", ""))
+            item["ltx_version"] = release
+            item["ltx_source"] = source
         if position >= 0:
             item.update(
                 multiplier_fields(

@@ -50,6 +50,12 @@ DEFAULT_STACK_VIEW = "list"
 COMPRESSIONS = ("low", "medium", "high")
 DEFAULT_COMPRESSION = "low"
 
+#: Which LTX release's LoRAs the grid shows on an LTX checkpoint.
+LTX_FILTERS = ("all", "2.3", "2.5", "unknown")
+DEFAULT_LTX_FILTER = "all"
+#: The releases a LoRA can be marked as by hand.
+LTX_VERSIONS = ("2.3", "2.5")
+
 
 def default_document() -> dict[str, Any]:
     return {
@@ -59,6 +65,8 @@ def default_document() -> dict[str, Any]:
         "name_mode": DEFAULT_NAME_MODE,
         "stack_view": DEFAULT_STACK_VIEW,
         "compression": DEFAULT_COMPRESSION,
+        "ltx_filter": DEFAULT_LTX_FILTER,
+        "ltx_versions": {},
         "favorites": {},
         "tags": {},
         "profiles": {},
@@ -113,7 +121,7 @@ class MetadataStore:
             # upgrading again does not throw the user's data away.
             document.update(payload)
             return document
-        for key in ("favorites", "tags", "profiles", "default_profiles"):
+        for key in ("favorites", "tags", "profiles", "default_profiles", "ltx_versions"):
             value = payload.get(key)
             if isinstance(value, dict):
                 document[key] = value
@@ -129,6 +137,9 @@ class MetadataStore:
         )
         document["compression"] = self.sanitize_choice(
             payload.get("compression"), COMPRESSIONS, DEFAULT_COMPRESSION
+        )
+        document["ltx_filter"] = self.sanitize_choice(
+            payload.get("ltx_filter"), LTX_FILTERS, DEFAULT_LTX_FILTER
         )
         document["civitai_api_key"] = str(payload.get("civitai_api_key", "") or "").strip()
         document["schema_version"] = SCHEMA_VERSION
@@ -226,6 +237,45 @@ class MetadataStore:
             self.data["compression"] = level
             self.save()
         return level
+
+    @property
+    def ltx_filter(self) -> str:
+        return self.sanitize_choice(self.data.get("ltx_filter"), LTX_FILTERS, DEFAULT_LTX_FILTER)
+
+    def set_ltx_filter(self, value: Any) -> str:
+        choice = self.sanitize_choice(value, LTX_FILTERS, DEFAULT_LTX_FILTER)
+        if choice != self.data.get("ltx_filter"):
+            self.data["ltx_filter"] = choice
+            self.save()
+        return choice
+
+    def ltx_version(self, lora_id: str) -> str:
+        """The LTX release a LoRA was marked as by hand, or "". One mark for
+        the whole LTX family: its checkpoints share one LoRA folder."""
+        value = str((self.data.get("ltx_versions") or {}).get(str(lora_id), "") or "")
+        return value if value in LTX_VERSIONS else ""
+
+    def ltx_versions(self) -> dict[str, str]:
+        marks = self.data.get("ltx_versions") or {}
+        return {str(key): str(value) for key, value in marks.items() if str(value) in LTX_VERSIONS}
+
+    def set_ltx_version(self, lora_id: str, value: Any) -> str:
+        """Mark a LoRA as one release; anything else clears the mark."""
+        marks = self.data.setdefault("ltx_versions", {})
+        key = str(lora_id or "")
+        text = str(value or "").strip()
+        if not key:
+            return ""
+        if text in LTX_VERSIONS:
+            if marks.get(key) == text:
+                return text
+            marks[key] = text
+        elif key in marks:
+            marks.pop(key)
+        else:
+            return ""
+        self.save()
+        return text if text in LTX_VERSIONS else ""
 
     @property
     def civitai_api_key(self) -> str:

@@ -652,6 +652,14 @@
   outline: none;
 }
 .lb-menu-portal hr { border: 0; border-top: 1px solid var(--border-color-primary); margin: 2px 0; }
+/* A line that says something rather than does something. */
+.lb-menu-portal button.lb-menu-note {
+  cursor: default;
+  font-size: var(--text-xs, 11px);
+  color: var(--body-text-color-subdued, var(--body-text-color));
+  opacity: 0.85;
+}
+.lb-menu-portal button.lb-menu-note:hover { background: transparent; }
 
 /* ------------------------------------------------------- paste a stack */
 
@@ -1053,6 +1061,52 @@
 .__NS__ .lb-viewsw button[aria-checked="true"] {
   font-weight: 600;
   background: color-mix(in srgb, var(--color-accent, currentColor) 20%, var(--button-secondary-background-fill));
+}
+
+/* The LTX release filter, beside the search: which release's LoRAs the grid
+   shows. The checkpoint's own release wears a dot. */
+.__NS__ .lb-ltxsw { flex: 0 0 auto; align-items: stretch; }
+.__NS__ .lb-ltxsw .lb-ltxsw-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: var(--text-xs, 11px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--lb-muted);
+  background: var(--background-fill-secondary);
+  border-right: 1px solid var(--border-color-primary);
+}
+.__NS__ .lb-ltxsw button { display: inline-flex; align-items: center; gap: 5px; }
+.__NS__ .lb-ltxsw .lb-ltxsw-count {
+  font-size: var(--text-xs, 11px);
+  color: var(--lb-muted);
+  font-variant-numeric: tabular-nums;
+}
+.__NS__ .lb-ltxsw button.lb-ltx-here::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-accent, currentColor);
+}
+/* A tile's LTX release; another than the checkpoint's is muted. */
+.__NS__ .lb-ltxv {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent, #2563eb) 85%, transparent);
+  color: var(--lb-card, #fff);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.__NS__ .lb-ltxv.lb-ltxv-other {
+  background: color-mix(in srgb, var(--background-fill-primary) 80%, transparent);
+  color: var(--body-text-color);
+  box-shadow: inset 0 0 0 1px var(--border-color-primary);
 }
 
 /* The status bar's way into the built files. */
