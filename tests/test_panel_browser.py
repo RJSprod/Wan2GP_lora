@@ -84,6 +84,10 @@ __CSS__
   <div id="__REFRESH_BTN__"><button type="button"></button></div>
   <div id="__NATIVE_CHOICES__" class="block"><select multiple></select></div>
   <div id="__NATIVE_MULTIPLIERS__" class="block"><textarea></textarea></div>
+  <!-- WanGP's two prompt boxes, as Gradio 5 draws them: the plain one shown,
+       its wizard's hidden ("hidden" on the block and its form). -->
+  <div class="form"><div id="wangp-prompt-advanced" class="block"><label><textarea></textarea></label></div></div>
+  <div class="form hidden"><div id="wangp-prompt-wizard" class="block hidden"><label><textarea></textarea></label></div></div>
 </div></div>
 <script>
 (function () {
@@ -3766,4 +3770,213 @@ class TestLtxReleaseFilter:
         page, _, problems = panel
         assert page.locator('[data-lb="ltx"]').is_hidden()
         assert page.locator(".lb-ltxv").count() == 0
+        assert problems == []
+
+
+@pytest.fixture(scope="module")
+def trigger_panel(chromium, tmp_path_factory):
+    """Three LoRAs on: two whose catalogue lists trigger words, one with none."""
+    root = tmp_path_factory.mktemp("browser-triggers")
+    loras = root / "loras"
+    words = {"lora_01": ["rainslick"], "lora_02": ["neonnoir", "neon city"], "lora_03": []}
+    for name, listed in words.items():
+        (loras / name).mkdir(parents=True)
+        (loras / f"{name}.safetensors").write_bytes(b"")
+        bullets = "".join(f"- {word}\n" for word in listed)
+        (loras / name / "summary.txt").write_text(
+            f"Civitai model name: {name}\n\nTrained words:\n{bullets}\n", encoding="utf-8")
+    host = _Host(root)
+    with _open_panel(chromium, host) as opened:
+        settle(opened[0], 600)
+        yield opened
+
+
+#: The prompt boxes of the panel's own form.
+PLAIN = ".bridge #wangp-prompt-advanced textarea"
+WIZARD = ".bridge #wangp-prompt-wizard textarea"
+
+
+def set_prompt(page, value, box=PLAIN, event=True):
+    """Put text in a prompt box, typed (an input event) or set by Gradio (none)."""
+    page.evaluate(
+        """(a) => { const box = document.querySelector(a.box); box.value = a.value;
+                    if (a.event) box.dispatchEvent(new Event('input', {bubbles: true})); }""",
+        {"box": box, "value": value, "event": event},
+    )
+
+
+def prompt_of(page, box=PLAIN):
+    return page.evaluate("(box) => document.querySelector(box).value", box)
+
+
+def chips(page):
+    """Each chip of the Triggers bar: its word, its state, and whether it is a button."""
+    return page.evaluate("""() => [...document.querySelectorAll('.lb-triggers .lb-trig')].map(chip => ({
+        word: chip.dataset.word, state: chip.dataset.state, button: chip.tagName === 'BUTTON',
+        lora: chip.dataset.lora }))""")
+
+
+def state_of(page, word):
+    return next(chip["state"] for chip in chips(page) if chip["word"] == word)
+
+
+def press(page, word):
+    page.locator(f'.lb-triggers button.lb-trig[data-word="{word}"]').click()
+    settle(page, 150)
+
+
+class TestTriggersInTheBrowser:
+    """Each trigger word of the LoRAs that run, marked by whether WanGP's
+    prompt has it; a press on a missing one puts it at the prompt's start."""
+
+    @pytest.fixture(autouse=True)
+    def plain_prompt(self, trigger_panel):
+        page = trigger_panel[0]
+        page.evaluate("""() => {
+            const plain = document.querySelector('.bridge #wangp-prompt-advanced');
+            const wizard = document.querySelector('.bridge #wangp-prompt-wizard');
+            plain.classList.remove('hidden'); plain.parentElement.classList.remove('hidden');
+            wizard.classList.add('hidden'); wizard.parentElement.classList.add('hidden');
+        }""")
+        set_prompt(page, "")
+        set_prompt(page, "", WIZARD)
+        settle(page, 100)
+        yield
+
+    def test_the_bar_lists_the_words_of_the_loras_that_run(self, trigger_panel):
+        page, _, problems = trigger_panel
+        found = chips(page)
+        assert [(chip["word"], chip["lora"]) for chip in found] == [
+            ("rainslick", "lora_01.safetensors"),
+            ("neonnoir", "lora_02.safetensors"),
+            ("neon city", "lora_02.safetensors"),
+        ]
+        # An empty prompt has none of them: each one a button that adds it.
+        assert all(chip["state"] == "missing" and chip["button"] for chip in found)
+        assert page.locator(".lb-triggers").is_visible()
+        assert problems == []
+
+    def test_a_press_puts_the_word_at_the_start_of_every_prompt_line(self, trigger_panel):
+        page, _, problems = trigger_panel
+        set_prompt(page, "a harbour at night\n# a comment stays as it is\n  second shot")
+        settle(page, 100)
+        page.evaluate("""() => { window.__inputs = 0;
+            document.querySelector('.bridge #wangp-prompt-advanced textarea')
+              .addEventListener('input', () => { window.__inputs += 1; }); }""")
+        press(page, "rainslick")
+        assert prompt_of(page) == "rainslick, a harbour at night\n# a comment stays as it is\nrainslick, second shot"
+        # Written as typing is, so Gradio's component takes the new value.
+        assert page.evaluate("() => window.__inputs") >= 1
+        assert state_of(page, "rainslick") == "present"
+        tick = page.locator('.lb-triggers .lb-trig[data-word="rainslick"]')
+        assert tick.evaluate("chip => chip.tagName") == "SPAN"
+        assert page.locator('[data-lb="status"]').inner_text().startswith("Put \u201Crainslick\u201D")
+        # The words already there are not added again.
+        press(page, "neonnoir")
+        assert prompt_of(page).splitlines()[0] == "neonnoir, rainslick, a harbour at night"
+        assert problems == []
+
+    def test_an_empty_prompt_becomes_the_word(self, trigger_panel):
+        page, _, problems = trigger_panel
+        press(page, "neon city")
+        assert prompt_of(page) == "neon city"
+        assert state_of(page, "neon city") == "present"
+        assert problems == []
+
+    def test_typing_the_word_marks_it_at_once(self, trigger_panel):
+        page, _, problems = trigger_panel
+        assert state_of(page, "neonnoir") == "missing"
+        set_prompt(page, "a street, NeonNoir lights")
+        settle(page, 100)
+        assert state_of(page, "neonnoir") == "present"
+        # A word inside another is not the word.
+        set_prompt(page, "neonnoirish lights")
+        settle(page, 100)
+        assert state_of(page, "neonnoir") == "missing"
+        assert problems == []
+
+    def test_a_prompt_set_without_an_event_is_seen_within_a_second(self, trigger_panel):
+        page, _, problems = trigger_panel
+        # A settings file or a preset sets the box as Gradio does: no event.
+        set_prompt(page, "rainslick, rain on glass", event=False)
+        settle(page, 1300)
+        assert state_of(page, "rainslick") == "present"
+        assert problems == []
+
+    def test_a_word_some_lines_have_is_added_to_the_others(self, trigger_panel):
+        page, _, problems = trigger_panel
+        set_prompt(page, "rainslick, first\nsecond")
+        settle(page, 100)
+        assert state_of(page, "rainslick") == "partial"
+        press(page, "rainslick")
+        assert prompt_of(page) == "rainslick, first\nrainslick, second"
+        assert state_of(page, "rainslick") == "present"
+        assert problems == []
+
+    def test_while_the_wizard_is_on_its_box_is_the_one_written(self, trigger_panel):
+        page, _, problems = trigger_panel
+        page.evaluate("""() => {
+            const plain = document.querySelector('.bridge #wangp-prompt-advanced');
+            const wizard = document.querySelector('.bridge #wangp-prompt-wizard');
+            plain.classList.add('hidden'); plain.parentElement.classList.add('hidden');
+            wizard.classList.remove('hidden'); wizard.parentElement.classList.remove('hidden');
+        }""")
+        set_prompt(page, "!{mood}=calm\nthe full template", event=False)
+        set_prompt(page, "a quiet {mood} street", WIZARD)
+        settle(page, 100)
+        press(page, "rainslick")
+        assert prompt_of(page, WIZARD) == "rainslick, a quiet {mood} street"
+        assert prompt_of(page) == "!{mood}=calm\nthe full template"
+        assert problems == []
+
+    def test_another_forms_prompt_is_left_alone(self, trigger_panel):
+        page, _, problems = trigger_panel
+        # WanGP builds a second form whose boxes have the same ids.
+        page.evaluate("""() => {
+            const other = document.createElement('div');
+            other.id = 'other-form';
+            other.innerHTML = '<div id="wangp-prompt-advanced" class="block"><textarea>the other form</textarea></div>';
+            document.body.insertBefore(other, document.body.firstChild);
+        }""")
+        try:
+            set_prompt(page, "mine")
+            press(page, "rainslick")
+            assert prompt_of(page) == "rainslick, mine"
+            assert page.evaluate("() => document.querySelector('#other-form textarea').value") == "the other form"
+        finally:
+            page.evaluate("() => document.getElementById('other-form').remove()")
+        assert problems == []
+
+    def test_a_switched_off_loras_words_leave_the_bar(self, trigger_panel):
+        page, _, problems = trigger_panel
+        switch = '.lb-row[data-id="lora_02.safetensors"] button.lb-switch'
+        page.locator(switch).click()
+        settle(page, 1200)
+        try:
+            assert [chip["word"] for chip in chips(page)] == ["rainslick"]
+        finally:
+            page.locator(switch).click()
+            settle(page, 1200)
+        assert [chip["word"] for chip in chips(page)] == ["rainslick", "neonnoir", "neon city"]
+        assert problems == []
+
+    def test_the_bar_fits_a_phone(self, trigger_panel):
+        page, _, problems = trigger_panel
+        page.set_viewport_size({"width": 390, "height": 900})
+        try:
+            settle(page, 300)
+            assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+            for chip in page.locator(".lb-triggers .lb-trig").all():
+                box = chip.bounding_box()
+                assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+                assert box["height"] >= 24
+        finally:
+            page.set_viewport_size({"width": 1100, "height": 1000})
+            settle(page, 300)
+        assert problems == []
+
+    def test_a_stack_with_no_words_shows_no_bar(self, panel):
+        page, _, problems = panel
+        assert page.locator(".lb-triggers").is_hidden()
+        assert page.locator(".lb-triggers .lb-trig").count() == 0
         assert problems == []

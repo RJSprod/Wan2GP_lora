@@ -756,6 +756,52 @@ def build_active_rows(
     return rows
 
 
+def stack_triggers(rows: list[dict[str, Any]], catalogue: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The trigger words of the LoRAs that run, for the panel's Triggers bar:
+    one entry per LoRA, in the panel's order, with its names and the words its
+    catalogue lists (Civitai's trained words).
+
+    Read off the rows the panel draws, after ``fold_rows`` and the files'
+    ``decorate``: a switched-off row brings none, because it does not run; a
+    group brings each LoRA in it that runs; a built copy -- visual only, a
+    half -- is its LoRA's (``source_id``).  A LoRA reached twice is listed
+    once, and one whose catalogue lists no words not at all.
+    """
+    catalogue = catalogue or {}
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def add(item: dict[str, Any]) -> None:
+        lora_id = str(item.get("source_id") or item.get("id") or "")
+        if not lora_id or lora_id in seen:
+            return
+        index = catalogue.get(lora_id)
+        words = [str(word).strip() for word in (getattr(index, "trained_words", None) or []) if str(word).strip()]
+        words = list(dict.fromkeys(words))
+        if not words:
+            return
+        seen.add(lora_id)
+        out.append({
+            "id": lora_id,
+            "name": str(item.get("name") or lora_id.rsplit("/", 1)[-1]),
+            "label": str(item.get("label") or ""),
+            "civitai_name": str(item.get("civitai_name") or ""),
+            "words": words,
+        })
+
+    for row in rows:
+        if row.get("enabled") is False:
+            continue
+        if row.get("kind") == "group":
+            for member in row.get("members") or []:
+                if member.get("enabled") is False or member.get("skipped"):
+                    continue
+                add(member)
+            continue
+        add(row)
+    return out
+
+
 def phase_summary(raw: str, phases: PhaseConfig) -> list[dict[str, Any]]:
     """What the list view shows per phase: a phase's value, or -- for a
     scheduled phase -- how many steps it runs on, never every step's strength.

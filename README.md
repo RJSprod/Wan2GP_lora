@@ -110,6 +110,9 @@ thumbnail browser and a real-time strength editor.
   [LTX 2.3 and LTX 2.5 LoRAs](#ltx-23-and-ltx-25-loras).
 - **Civitai names.** When a LoRA has a catalogue folder beside it, its Civitai
   name is shown instead of the raw filename. Toggle with the `Aa` button.
+- **Trigger words, under the stack.** Each trigger word of the LoRAs that run
+  is a chip marked by whether WanGP's prompt has it; a press on one it lacks
+  puts it at the start of the prompt. See [Trigger words](#trigger-words).
 - **Inspect** (the `i` button on any tile or active row, or right-click a tile)
   opens a near-full-screen view of that LoRA's catalogue: description, trigger words,
   and every downloaded image and video with the prompt that produced it —
@@ -643,6 +646,32 @@ menu say where the release came from: *LTX 2.3 · from its Civitai base model*. 
 works together with the search box, and the panel remembers it. A mark is kept
 for the whole LTX family, since its checkpoints share the folder.
 
+### Trigger words
+
+Under the active LoRAs, **Triggers** lists the trigger words of every LoRA
+that runs — the words its Civitai catalogue says it was trained on — in the
+stack's order. A switched-off LoRA brings none, a group brings each LoRA in
+it, and a LoRA with no catalogue (or one that lists no words) none either;
+hover a chip for the LoRA it belongs to.
+
+Each chip says whether WanGP's prompt has its word, as a word of its own and
+whatever its case (*rain* is not in *rainslick*):
+
+- **A green tick**: every line of the prompt has it.
+- **An amber chip with +**: the prompt does not have it. A press puts it at
+  the **start** of the prompt, followed by a comma: `rainslick, a harbour at
+  night`. WanGP reads each line of the prompt as a prompt of its own, so the
+  word goes at the start of every line that lacks it; comment lines (`#`) and
+  the prompt wizard's variable lines (`!`) are left as they are. An empty
+  prompt becomes the word.
+- **Dashed**: some lines have it and some do not; a press adds it to the rest.
+
+The word is written into WanGP's own prompt box as if it had been typed there
+— the prompt wizard's box while the wizard is on, the plain one otherwise, of
+the form the panel is in — so the next Generate reads it, and nothing else in
+the form changes. The marks follow the prompt as you type, and within a
+second when a preset, a settings file or a queue *Load* sets it.
+
 ## Queue History
 
 WanGP's queue forgets a task once it has run, and a crash forgets the whole
@@ -692,7 +721,9 @@ columns can squeeze their icons out of sight).
   single task runs, so its redraws alone would miss it.)
 
 It is collapsed until you open it; a click on its title opens and closes it,
-as with *Queue Management*. It keeps the **newest 50 tasks**: when a new one
+as with *Queue Management*. The accordion carries the class
+`wgp-queue-history`, which is how a page laid out around WanGP's queue — Mini
+Paint NEO's super focused studio — finds it and keeps it beside the queue. It keeps the **newest 50 tasks**: when a new one
 comes in, the oldest goes, with whatever only it used. A task still in the
 queue is never dropped for that. The table scrolls once it is taller than the
 queue's.
