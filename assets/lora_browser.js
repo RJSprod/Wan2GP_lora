@@ -37,6 +37,10 @@
 
   var S = {
     revision: 0,
+    //: The trigger words of the LoRAs that run ({id, name, label,
+    //: civitai_name, words}), and what the Triggers bar last drew from.
+    triggers: [],
+    triggersKey: "",
     modelKey: "",
     phases: { capacity: 1, effective: 1 },
     phaseLabels: ["Strength"],
@@ -371,6 +375,7 @@
       '<div class="lb-buildbar" data-lb="buildbar" role="status" hidden></div>' +
       '<div class="lb-bulk" data-lb="bulk" hidden></div>' +
       '<div class="lb-rows" data-lb="rows"></div>' +
+      '<div class="lb-triggers" data-lb="triggers" role="group" aria-label="Trigger words" hidden></div>' +
       '<div class="lb-statusbar">' +
         '<span class="lb-status" data-lb="status"></span>' +
         '<button type="button" class="lb-built-link" data-lb="built" hidden ' +
@@ -392,7 +397,8 @@
       enableAll: pick("enable-all"), rows: pick("rows"), status: pick("status"),
       nativeToggle: pick("native"),
       viewSwitch: pick("viewsw"), select: pick("select"), av: pick("av"),
-      buildBar: pick("buildbar"), bulk: pick("bulk"), built: pick("built")
+      buildBar: pick("buildbar"), bulk: pick("bulk"), built: pick("built"),
+      triggers: pick("triggers")
     };
 
     var sharedForm = root.parentElement && root.closest(".form");
@@ -7731,6 +7737,7 @@
     var previousRows = S.rows || [];
     S.rows = payload.active || [];
     carryRowState(previousRows, S.rows);
+    S.triggers = payload.triggers || [];
     S.profiles = payload.profiles || [];
     S.profilesIncomplete = payload.profiles_incomplete || [];
     S.activeProfile = payload.active_profile || "";
@@ -7817,6 +7824,7 @@
     // Not forced: the row key knows when structure changed, and rebuilding on a
     // value-only payload would take focus out of a field being typed into.
     renderRows();
+    paintTriggers(true);
     // The compare view follows the payload while it is open; one the panel
     // does not know about (a reload) is closed on the other side too.
     S.compareView = payload.compare || null;
@@ -7912,6 +7920,170 @@
     send({ type: "profile_recall", name: S.defaultProfile });
   }
 
+  /* ---------------------------------------------------------- triggers */
+
+  /* The Triggers bar: each trigger word of the LoRAs that run, marked by
+     whether WanGP's prompt has it, and a press on one that is missing puts it
+     at the start of the prompt -- WanGP's own prompt box, written as if typed
+     there, so Generate reads it and nothing else is touched. */
+
+  //: WanGP's two prompt boxes: its prompt wizard's, and the plain one. Both
+  //: forms WanGP builds (Generate and Edit) use the same ids.
+  var PROMPT_IDS = ["wangp-prompt-wizard", "wangp-prompt-advanced"];
+  var PROMPT_SELECTOR = '[id="wangp-prompt-wizard"], [id="wangp-prompt-advanced"]';
+
+  /* The nearest ancestor of the panel that holds a prompt box: the form this
+     panel is in, so the Edit form's panel writes the Edit form's prompt. */
+  function promptHolder() {
+    var root = el && el.root;
+    for (var node = root ? root.parentElement : null; node; node = node.parentElement) {
+      if (node.querySelector && node.querySelector(PROMPT_SELECTOR)) { return node; }
+    }
+    return null;
+  }
+
+  /* Whether Gradio has put the block out of the page: version 5 marks a
+     hidden block (and its form) "hidden" and a hidden column "hide". */
+  function hiddenUnder(node, top) {
+    for (; node && node !== top; node = node.parentElement) {
+      if (node.classList && (node.classList.contains("hidden") || node.classList.contains("hide"))) { return true; }
+    }
+    return false;
+  }
+
+  /* The box generation reads: the wizard's while WanGP's prompt wizard is on,
+     the plain one otherwise; the plain one when neither can be told. */
+  function promptBox() {
+    var holder = promptHolder();
+    if (!holder) { return null; }
+    var plain = null;
+    for (var i = 0; i < PROMPT_IDS.length; i += 1) {
+      var block = holder.querySelector('[id="' + PROMPT_IDS[i] + '"]');
+      var box = block ? block.querySelector("textarea") : null;
+      if (!box) { continue; }
+      if (!hiddenUnder(block, holder)) { return box; }
+      if (PROMPT_IDS[i] === "wangp-prompt-advanced") { plain = box; }
+    }
+    return plain;
+  }
+
+  /* A line WanGP reads as a prompt: not empty, not a comment (#) and not one
+     of its wizard's variable lines (!). Each such line is a prompt of its own. */
+  function promptLine(line) {
+    var trimmed = String(line || "").trim();
+    return !!trimmed && trimmed.charAt(0) !== "#" && trimmed.charAt(0) !== "!";
+  }
+
+  function promptLines(value) {
+    return String(value || "").replace(/\r/g, "").split("\n");
+  }
+
+  function escapePattern(value) { return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+  /* Whether a line holds the word as words of their own, whatever their case:
+     "rain" is not in "rainslick". */
+  function lineHas(line, word) {
+    return new RegExp("(^|[^0-9A-Za-z_])" + escapePattern(word) + "(?=$|[^0-9A-Za-z_])", "i").test(line);
+  }
+
+  /* "present" in every prompt line, "partial" in some, "missing" in none. */
+  function triggerState(value, word) {
+    var lines = promptLines(value).filter(promptLine);
+    var held = lines.filter(function (line) { return lineHas(line, word); }).length;
+    if (!lines.length || !held) { return "missing"; }
+    return held === lines.length ? "present" : "partial";
+  }
+
+  /* The prompt with the word at the start of every prompt line that lacks
+     it: WanGP reads each line as a prompt, and a trigger leads its prompt.
+     Comments and the wizard's variable lines are left as they are; a prompt
+     with no line to put it in gets the word as a line of its own. */
+  function withTrigger(value, word) {
+    var any = false;
+    var lines = promptLines(value).map(function (line) {
+      if (!promptLine(line)) { return line; }
+      any = true;
+      if (lineHas(line, word)) { return line; }
+      return word + ", " + line.replace(/^\s+/, "");
+    });
+    if (any) { return lines.join("\n"); }
+    return String(value || "").trim() ? lines.concat([word]).join("\n") : word;
+  }
+
+  /* Written as a person's typing is: the value, then the input event Gradio
+     listens for, so the component -- and the next Generate -- has it. */
+  function writePrompt(box, value) {
+    var setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value");
+    if (setter && setter.set) { setter.set.call(box, value); } else { box.value = value; }
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function addTrigger(word) {
+    var box = promptBox();
+    if (!box) {
+      setStatus("WanGP's prompt box was not found, so “" + word + "” was not added.", true);
+      return false;
+    }
+    var before = box.value;
+    var after = withTrigger(before, word);
+    if (after === before) {
+      setStatus("“" + word + "” is already in the prompt.");
+    } else {
+      writePrompt(box, after);
+      setStatus("Put “" + word + "” at the start of the prompt.");
+    }
+    paintTriggers(true);
+    return after !== before;
+  }
+
+  var TRIGGER_TITLES = {
+    present: "In the prompt",
+    partial: "In some of the prompt's lines - press to put it at the start of the others",
+    missing: "Not in the prompt - press to put it at the start",
+    unknown: "WanGP's prompt box was not found"
+  };
+
+  /* Drawn again only when the words, the prompt or the names changed:
+     ``force`` after a payload, a look on the timer otherwise. */
+  function paintTriggers(force) {
+    if (!el || !el.triggers) { return; }
+    var list = S.triggers || [];
+    var box = list.length ? promptBox() : null;
+    var value = box ? box.value : null;
+    var key = JSON.stringify([value, S.nameMode]);
+    if (!force && key === S.triggersKey) { return; }
+    S.triggersKey = key;
+    el.triggers.innerHTML = "";
+    el.triggers.hidden = !list.length;
+    if (!list.length) { return; }
+
+    el.triggers.appendChild(span("lb-trig-label", "Triggers"));
+    var missing = 0;
+    list.forEach(function (lora) {
+      var name = displayName(lora);
+      (lora.words || []).forEach(function (word) {
+        var state = box ? triggerState(value, word) : "unknown";
+        var chip;
+        if (state === "missing" || state === "partial") {
+          missing += 1;
+          chip = makeButton("", "lb-trig lb-trig-" + state, function () { addTrigger(word); });
+          chip.setAttribute("aria-label", "Add " + word + " to the start of the prompt");
+          chip.appendChild(span("lb-trig-add", "+"));
+        } else {
+          chip = span("lb-trig lb-trig-" + state);
+          if (state === "present") { chip.appendChild(span("lb-trig-tick", "✓")); }
+        }
+        chip.insertBefore(span("lb-trig-word", word), chip.firstChild);
+        chip.dataset.word = word;
+        chip.dataset.lora = lora.id;
+        chip.dataset.state = state;
+        chip.title = TRIGGER_TITLES[state] + " · " + name;
+        el.triggers.appendChild(chip);
+      });
+    });
+    el.triggers.dataset.missing = String(missing);
+  }
+
   /* --------------------------------------------------------- diagnose */
 
   /* Everything needed to tell "panel never built" from "panel built but is
@@ -8004,12 +8176,25 @@
     // MutationObserver catches most wipes instantly; this is the backstop for
     // anything that replaces the anchor without us seeing the mutation.
     if (!integrityTimer) {
-      integrityTimer = setInterval(function () { checkIntegrity(); auditLayout(); }, 1000);
+      // The Triggers bar follows WanGP's prompt too: a settings file, a
+      // preset or the queue's Load set the box without an event of its own,
+      // so a second's look at the box -- a read, and nothing drawn unless it
+      // changed -- is what keeps the marks true.
+      integrityTimer = setInterval(function () { checkIntegrity(); auditLayout(); paintTriggers(false); }, 1000);
+    }
+    if (!S.promptHeard) {
+      // Typing in the prompt marks the triggers at once.
+      S.promptHeard = true;
+      document.addEventListener("input", function (event) {
+        var target = event.target;
+        if (target && target.closest && target.closest(PROMPT_SELECTOR)) { paintTriggers(false); }
+      }, true);
     }
   }
 
   window.wgpLoraBrowser[INSTANCE] = {
-    apply: apply, applyMedia: applyMedia, boot: boot, diagnose: diagnose, state: S
+    apply: apply, applyMedia: applyMedia, boot: boot, diagnose: diagnose, state: S,
+    addTrigger: addTrigger
   };
 
   /* One word in the browser console reports every instance. */

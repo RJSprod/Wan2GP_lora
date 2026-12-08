@@ -790,7 +790,10 @@ class LoraBrowserPlugin(WAN2GPPlugin):
 
         # Collapsed until opened, like Queue Management; a click on its title
         # opens and closes it.
-        with gr.Accordion("Queue History", open=False) as box:
+        # A class of its own, so a page laid out around WanGP's queue (Mini
+        # Paint NEO's super focused studio) can find the history and keep it
+        # beside the queue; the accordion folds shut as WanGP's own does.
+        with gr.Accordion("Queue History", open=False, elem_classes=["wgp-queue-history"]) as box:
             with gr.Row():
                 listing = gr.HTML(value="", elem_id=ids["__LIST_ID__"])
             with gr.Row(visible=False):
@@ -1077,6 +1080,10 @@ class LoraBrowserPlugin(WAN2GPPlugin):
                 # Shrinking again waits for the shrunk stack to be taken apart.
                 "can_shrink": not any(group.weighted for group in sm.groups(stack).values()),
                 "active": rows,
+                # The trigger words of the LoRAs that run, for the Triggers
+                # bar: the panel marks which WanGP's prompt already has and
+                # puts a missing one at the start of the prompt.
+                "triggers": up.stack_triggers(rows, catalogue),
                 "profiles": complete + incomplete,
                 # Named so the dropdown can flag a profile this model can only
                 # apply in part -- it is still selectable.

@@ -750,6 +750,68 @@
   background: var(--button-primary-background-fill-hover, var(--button-primary-background-fill, var(--color-accent)));
 }
 
+/* ------------------------------------------------------------ triggers */
+
+/* The trigger words of the LoRAs that run, under the stack: a word WanGP's
+   prompt has is a quiet green tick; one it lacks is a button that puts it at
+   the start of the prompt. Hues mixed with the theme's text, as the panel's
+   others are, so they read on a light theme and a dark one alike. */
+.__NS__ {
+  --lb-trig-ok: color-mix(in srgb, #2fa46d 62%, var(--body-text-color));
+  --lb-trig-due: color-mix(in srgb, #d98a12 62%, var(--body-text-color));
+}
+.__NS__ .lb-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color-primary);
+}
+.__NS__ .lb-triggers[hidden] { display: none; }
+.__NS__ .lb-trig-label {
+  font-size: var(--text-xs, 11px);
+  color: var(--lb-muted, var(--body-text-color-subdued, var(--body-text-color)));
+  margin-right: 2px;
+}
+.__NS__ .lb-trig {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 24px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.2;
+}
+.__NS__ .lb-trig-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.__NS__ .lb-trig-present {
+  color: var(--lb-trig-ok);
+  background: color-mix(in srgb, var(--lb-trig-ok) 14%, transparent);
+}
+.__NS__ .lb-trig-missing,
+.__NS__ .lb-trig-partial {
+  color: var(--lb-trig-due);
+  background: color-mix(in srgb, var(--lb-trig-due) 12%, transparent);
+  border-color: color-mix(in srgb, var(--lb-trig-due) 45%, transparent);
+  cursor: pointer;
+}
+.__NS__ .lb-trig-partial { border-style: dashed; }
+.__NS__ .lb-trig-missing:hover,
+.__NS__ .lb-trig-partial:hover { background: color-mix(in srgb, var(--lb-trig-due) 22%, transparent); }
+.__NS__ .lb-trig-missing:focus-visible,
+.__NS__ .lb-trig-partial:focus-visible { outline: 2px solid var(--lb-trig-due); outline-offset: 1px; }
+.__NS__ .lb-trig-unknown {
+  color: var(--lb-muted, var(--body-text-color));
+  border-color: var(--border-color-primary);
+}
+.__NS__ .lb-trig-add,
+.__NS__ .lb-trig-tick { font-weight: 700; flex: 0 0 auto; }
+
 /* -------------------------------------------------------------- status */
 
 .__NS__ .lb-statusbar {
